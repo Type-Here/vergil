@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "vergil": {
-      "command": "${CLAUDE_PLUGIN_ROOT}/build/vergil",
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/vergil",
       "args": [
         "mcp"
       ],

@@ -4,7 +4,7 @@ Vergil explains the code Claude writes while it writes it. Every block that Clau
 
 It is meant for developers who need to justify every line they ship (code review, audits, regulated work) and for anyone who wants to learn from the model instead of just receiving code.
 
-> Status: early development (phase 1, annotations MVP). VS Code first, JetBrains later.
+> Status: early development. VS Code first, JetBrains later.
 
 ## How it works
 
@@ -36,12 +36,32 @@ Everything except the editor UI lives in one Go binary, `vergil` (`mcp`, `hook`,
 | Path | Content |
 |---|---|
 | `cmd/vergil`, `internal/` | Go backend: data model, `.vergil/` storage, anchoring, hooks, MCP server, IDE backend |
-| `plugin/` | Claude Code plugin: manifest, output style, hooks, MCP configuration |
+| `plugin/` | Claude Code plugin: manifest, output style, hooks, MCP configuration, launcher (`bin/`) |
+| `.claude-plugin/` | Plugin marketplace manifest: this repository is a Claude Code marketplace |
+| `scripts/`, `.github/workflows/` | Version check, notices, VSIX packaging, CI and release workflows |
 | `apps/vscode/` | VS Code extension (TypeScript, thin client) |
 | `examples/demo-repo/` | Small project to try everything end to end |
 | `spikes/` | Throwaway prototypes used to validate assumptions |
 
-## Trying it
+## Install
+
+Vergil has two parts: the VS Code extension, which shows the explanations, and the Claude Code plugin, which makes Claude write them.
+
+1. **VS Code extension.** Download `vergil-<version>-<platform>.vsix` for your platform (`linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, `win32-x64`) from the [latest release](https://github.com/Type-Here/vergil/releases/latest) and install it:
+   ```sh
+   code --install-extension vergil-<version>-<platform>.vsix
+   ```
+   The extension bundles the `vergil` backend for that platform.
+2. **Claude Code plugin.** In VS Code, run **Vergil: Connect an Agent** (also offered by the empty Vergil sidebar), or install it yourself:
+   ```sh
+   claude plugin install vergil --marketplace Type-Here/vergil
+   ```
+   On Claude Code versions before 2.1.292: `claude plugin marketplace add Type-Here/vergil`, then `claude plugin install vergil@vergil`. On first use the plugin downloads the `vergil` binary of its version from the GitHub release and checks it against the release's `SHA256SUMS`.
+3. Start Claude Code in your project and ask for a change. The plugin tells Claude to explain each turn's changes; `/output-style vergil:guided` additionally keeps the chat replies short.
+
+Explanations are stored in `.vergil/` in your project. *Connect an Agent* adds it to `.gitignore`; remove that line to share explanations with your team.
+
+## Trying it from source
 
 Requirements: Go 1.24+, a C compiler (cgo, for the tree-sitter grammars), Bun, Claude Code, VS Code.
 
@@ -86,8 +106,11 @@ API keys are never stored in these files: `apiKeyEnv` names the environment vari
 
 ```sh
 make test     # go vet, go test, bun test
-make check    # tests, TypeScript type-check, plugin validation
+make check    # tests, TypeScript type-check, version and plugin validation
+make release-local   # binary, SHA256SUMS and VSIX for this platform in dist/release
 ```
+
+**Releasing.** Set the same version in `plugin/.claude-plugin/plugin.json` and `apps/vscode/package.json` (`scripts/version.sh` checks them), regenerate the notices if dependencies changed (`make notices`), commit, then push a tag `v<version>`. The release workflow builds and tests every platform and publishes the binaries, the VSIX files and `SHA256SUMS`. Push the tag together with the version bump: until the release exists, the plugin launcher of that version cannot download its binary.
 
 Code, comments and documentation are in English and plain ASCII where possible.
 

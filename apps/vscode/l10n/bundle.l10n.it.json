@@ -52,5 +52,14 @@
   "Try again": "Riprova",
   "The code changed after this explanation.": "Il codice \u00e8 cambiato dopo questa spiegazione.",
   "The detail model gave no line notes for this block.": "Il modello di dettaglio non ha prodotto note per questo blocco.",
-  "Next step": "Avanti"
+  "Next step": "Avanti",
+  "Connect an agent": "Collega un agente",
+  "installs the Vergil plugin": "installa il plugin Vergil",
+  "Vergil: Connect an agent": "Vergil: collega un agente",
+  "Which agent writes the code in this project?": "Quale agente scrive il codice in questo progetto?",
+  "Install Claude Code": "Installa Claude Code",
+  "Vergil: the claude command was not found. Install Claude Code, then connect again.": "Vergil: il comando claude non \u00e8 stato trovato. Installa Claude Code e collegalo di nuovo.",
+  "Vergil: connect Claude Code": "Vergil: collega Claude Code",
+  "Added .vergil/ to .gitignore: explanations stay local unless you remove that line.": "Ho aggiunto .vergil/ al .gitignore: le spiegazioni restano locali finch\u00e9 non togli quella riga.",
+  "Vergil: when the install finishes in the terminal, start (or restart) Claude Code in this folder.": "Vergil: quando l'installazione nel terminale \u00e8 finita, avvia (o riavvia) Claude Code in questa cartella."
 }

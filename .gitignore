@@ -268,3 +268,8 @@ node_modules/
 # Vergil data of the demo project
 examples/demo-repo/.vergil/
 !apps/vscode/.vscode/
+
+# VS Code extension packaging (scripts/package-vsix.sh copies these in temporarily)
+apps/vscode/bin/
+apps/vscode/LICENSE
+apps/vscode/THIRD_PARTY_NOTICES.txt

@@ -27,6 +27,7 @@
       { "command": "vergil.reveal", "title": "%command.reveal%", "category": "Vergil" },
       { "command": "vergil.toggle", "title": "%command.toggle%", "category": "Vergil" },
       { "command": "vergil.goToSymbol", "title": "%command.goToSymbol%", "category": "Vergil" },
+      { "command": "vergil.connect", "title": "%command.connect%", "category": "Vergil", "icon": "$(plug)" },
       { "command": "vergil.refresh", "title": "%command.refresh%", "category": "Vergil", "icon": "$(refresh)" },
       { "command": "vergil.restartBackend", "title": "%command.restartBackend%", "category": "Vergil" }
     ],

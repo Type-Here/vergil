@@ -20,17 +20,21 @@ function ancestors(start: string): string[] {
 
 /**
  * Finds the vergil binary: the explicit setting, then `plugin/build/vergil`
- * in the workspace or any parent folder (e.g. examples/demo-repo inside the
- * vergil repository), then next to the extension (development layout
- * apps/vscode), then the PATH.
+ * in the workspace or any parent folder (development: e.g. examples/demo-repo
+ * inside the vergil repository, or the apps/vscode layout), then the binary
+ * bundled in a platform VSIX (`bin/`), then the PATH.
  */
-export function findBackend(setting: string, workspaceRoot: string, extensionPath = ""): string {
+export function findBackend(setting: string, workspaceRoot: string, extensionPath = "", platform = process.platform): string {
   if (setting) return setting;
-  const exe = process.platform === "win32" ? "vergil.exe" : "vergil";
+  const exe = platform === "win32" ? "vergil.exe" : "vergil";
   const roots = [...ancestors(workspaceRoot), ...(extensionPath ? ancestors(extensionPath) : [])];
   for (const dir of roots) {
     const candidate = path.join(dir, "plugin", "build", exe);
     if (existsSync(candidate)) return candidate;
+  }
+  if (extensionPath) {
+    const bundled = path.join(extensionPath, "bin", exe);
+    if (existsSync(bundled)) return bundled;
   }
   return exe; // resolved through PATH by spawn
 }

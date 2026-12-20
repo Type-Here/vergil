@@ -1,0 +1,109 @@
+# Builds vergil for every platform and publishes a GitHub release when a
+# version tag (v1.2.3) is pushed. cgo (tree-sitter) needs a native C
+# toolchain, so each platform builds on its own runner; darwin-x64 is cross
+# compiled on Apple silicon with clang.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { runner: ubuntu-latest, goos: linux, goarch: amd64, target: linux-x64 }
+          - { runner: ubuntu-24.04-arm, goos: linux, goarch: arm64, target: linux-arm64 }
+          - { runner: macos-latest, goos: darwin, goarch: arm64, target: darwin-arm64 }
+          - { runner: macos-latest, goos: darwin, goarch: amd64, target: darwin-x64, cc: "clang -arch x86_64", cross: true }
+          - { runner: windows-latest, goos: windows, goarch: amd64, target: win32-x64, ext: .exe }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: C toolchain (Windows)
+        if: matrix.goos == 'windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+          path-type: inherit
+
+      - name: Put gcc on the PATH (Windows)
+        if: matrix.goos == 'windows'
+        run: echo "${RUNNER_TEMP}/msys64/ucrt64/bin" >> "$GITHUB_PATH"
+
+      - name: Version
+        id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then v=$(scripts/version.sh "${GITHUB_REF_NAME}"); else v=$(scripts/version.sh); fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        if: ${{ !matrix.cross }}
+        env:
+          CGO_ENABLED: "1"
+        run: go test ./...
+
+      - name: Build
+        env:
+          CGO_ENABLED: "1"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CC: ${{ matrix.cc }}
+        run: |
+          [ -n "$CC" ] || unset CC
+          asset="vergil_${{ steps.version.outputs.version }}_${{ matrix.goos }}_${{ matrix.goarch }}${{ matrix.ext }}"
+          mkdir -p dist/release
+          go build -trimpath -ldflags "-s -w -X main.version=${{ steps.version.outputs.version }}" -o "dist/release/$asset" ./cmd/vergil
+          echo "ASSET=$asset" >> "$GITHUB_ENV"
+
+      - name: Smoke test
+        if: ${{ !matrix.cross }}
+        run: test "$(dist/release/$ASSET version)" = "${{ steps.version.outputs.version }}"
+
+      - name: Package the VS Code extension
+        run: |
+          scripts/notices.sh
+          scripts/package-vsix.sh "${{ matrix.target }}" "dist/release/$ASSET" dist/release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vergil-${{ matrix.target }}
+          path: dist/release/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: cd dist && sha256sum vergil_* vergil-*.vsix > SHA256SUMS && cat SHA256SUMS
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Vergil ${GITHUB_REF_NAME#v}" --generate-notes

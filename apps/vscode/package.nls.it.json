@@ -26,5 +26,6 @@
   "color.changedBlockBackground": "Sfondo di un blocco con una spiegazione da leggere.",
   "color.approved": "Spiegazioni approvate.",
   "color.stale": "Spiegazioni il cui codice \u00e8 cambiato dopo.",
-  "color.stepBackground": "Righe del passo corrente nella spiegazione riga per riga."
+  "color.stepBackground": "Righe del passo corrente nella spiegazione riga per riga.",
+  "command.connect": "Collega un agente"
 }

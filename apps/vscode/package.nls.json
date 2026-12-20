@@ -26,5 +26,6 @@
   "color.changedBlockBackground": "Background of a block with an explanation to read.",
   "color.approved": "Approved explanations.",
   "color.stale": "Explanations whose code changed afterwards.",
-  "color.stepBackground": "Lines of the current line-by-line step."
+  "color.stepBackground": "Lines of the current line-by-line step.",
+  "command.connect": "Connect an Agent"
 }

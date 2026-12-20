@@ -1,0 +1,12 @@
+{
+  "name": "vergil",
+  "description": "Vergil: explanations of the code Claude writes, to read and approve in your IDE.",
+  "owner": { "name": "Type-Here", "url": "https://github.com/Type-Here" },
+  "plugins": [
+    {
+      "name": "vergil",
+      "source": "./plugin",
+      "description": "Explains the code Claude writes, block by block, so you can read and approve every change in your IDE."
+    }
+  ]
+}

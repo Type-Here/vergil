@@ -1,0 +1,27 @@
+# Tests on every push and pull request (Linux only; the release workflow
+# builds and tests every platform).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+      - run: scripts/version.sh
+      - run: go vet ./...
+      - run: go test ./...
+      - run: cd apps/vscode && bun install --frozen-lockfile && bun test && bun run check
+      - name: Notices are up to date
+        run: scripts/notices.sh && git diff --exit-code THIRD_PARTY_NOTICES.txt

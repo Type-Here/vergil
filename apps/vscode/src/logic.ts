@@ -205,7 +205,8 @@ export type WebviewMessage =
   | { type: "lines"; id: string }
   | { type: "step"; index: number }
   | { type: "list" }
-  | { type: "regenerate"; id: string };
+  | { type: "regenerate"; id: string }
+  | { type: "connect" };
 
 export interface SidebarState {
   mode: "list" | "lines";
@@ -278,5 +279,45 @@ export function sidebarStrings(t: T): Record<string, string> {
     regenerate: t("Regenerate"),
     approve: t("Approve"),
     noSteps: t("The detail model gave no line notes for this block."),
+    connect: t("Connect an agent"),
   };
+}
+
+// ---- connect an agent -----------------------------------------------------
+
+export const MARKETPLACE = "Type-Here/vergil";
+
+/** Parses "2.1.353 (Claude Code)" into [2, 1, 353]. */
+export function parseVersion(text: string): number[] | undefined {
+  const m = /(\d+)\.(\d+)\.(\d+)/.exec(text);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined;
+}
+
+function atLeast(v: number[], min: number[]): boolean {
+  for (let i = 0; i < min.length; i++) {
+    if ((v[i] ?? 0) !== min[i]) return (v[i] ?? 0) > min[i]!;
+  }
+  return true;
+}
+
+/**
+ * Shell command that installs the Vergil plugin for Claude Code. Recent
+ * versions do it in one step; older ones add the marketplace first (";" so
+ * that an already added marketplace does not stop the install).
+ */
+export function claudeInstallCommand(version: number[] | undefined): string {
+  if (version && atLeast(version, [2, 1, 292])) return `claude plugin install vergil --marketplace ${MARKETPLACE}`;
+  return `claude plugin marketplace add ${MARKETPLACE}; claude plugin install vergil@vergil`;
+}
+
+/**
+ * Returns the .gitignore content with .vergil/ added, or undefined when it
+ * is already ignored. Explanations stay out of version control by default.
+ */
+export function withVergilIgnored(content: string | undefined): string | undefined {
+  const lines = (content ?? "").split(/\r?\n/).map((l) => l.trim());
+  if (lines.some((l) => /^\/?\.vergil\/?(\*\*?)?$/.test(l))) return undefined;
+  const base = content ?? "";
+  const sep = base === "" || base.endsWith("\n") ? "" : "\n";
+  return `${base}${sep}# Vergil explanations (local; remove to share them with your team)\n.vergil/\n`;
 }

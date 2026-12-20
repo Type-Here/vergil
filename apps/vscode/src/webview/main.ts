@@ -78,7 +78,9 @@ function group(g: SidebarGroup, current: boolean): HTMLElement {
 
 function list(): HTMLElement {
   const s = state!.strings;
-  if (!state!.current) return h("div", { class: "empty" }, s.empty);
+  if (!state!.current) {
+    return h("div", { class: "empty" }, h("p", {}, s.empty), h("button", { class: "primary", onclick: () => post({ type: "connect" }) }, s.connect));
+  }
   const out = h("div", {}, group(state!.current, true));
   if (state!.earlier.length) {
     out.append(h("div", { class: "label section" }, s.earlier), ...state!.earlier.map((g) => group(g, false)));

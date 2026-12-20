@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { commandUri, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
+import { claudeInstallCommand, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -95,5 +95,20 @@ describe("sidebar", () => {
   test("passes only non-empty settings to the backend", () => {
     const values: Record<string, string> = { language: " Italian ", "detail.provider": "ollama", "detail.model": "" };
     expect(settingsEnv((k) => values[k])).toEqual({ VERGIL_LANGUAGE: "Italian", VERGIL_DETAIL_PROVIDER: "ollama" });
+  });
+});
+
+describe("connect", () => {
+  test("picks the install command by Claude Code version", () => {
+    expect(parseVersion("2.1.353 (Claude Code)")).toEqual([2, 1, 353]);
+    expect(claudeInstallCommand([2, 1, 353])).toBe("claude plugin install vergil --marketplace Type-Here/vergil");
+    expect(claudeInstallCommand([2, 1, 200])).toBe("claude plugin marketplace add Type-Here/vergil; claude plugin install vergil@vergil");
+    expect(claudeInstallCommand(undefined)).toContain("marketplace add");
+  });
+
+  test("adds .vergil/ to .gitignore once", () => {
+    expect(withVergilIgnored(undefined)).toContain(".vergil/\n");
+    expect(withVergilIgnored("node_modules/")).toStartWith("node_modules/\n# Vergil");
+    for (const already of ["dist/\n.vergil/\n", "/.vergil\n", ".vergil/**\n"]) expect(withVergilIgnored(already)).toBeUndefined();
   });
 });

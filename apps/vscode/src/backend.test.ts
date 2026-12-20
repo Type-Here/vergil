@@ -15,3 +15,12 @@ test("finds plugin/build/vergil in a parent of the workspace", () => {
   expect(findBackend("", "/nonexistent/ws", path.join(repo, "apps", "vscode"))).toBe(bin);
   expect(findBackend("/custom/vergil", workspace)).toBe("/custom/vergil");
 });
+
+test("uses the binary bundled in a platform VSIX", () => {
+  const ext = mkdtempSync(path.join(tmpdir(), "vergil-ext-"));
+  const bin = path.join(ext, "bin", "vergil.exe");
+  mkdirSync(path.dirname(bin), { recursive: true });
+  writeFileSync(bin, "");
+  expect(findBackend("", "/nonexistent/ws", ext, "win32")).toBe(bin);
+  expect(findBackend("", "/nonexistent/ws", ext, "linux")).toBe("vergil");
+});

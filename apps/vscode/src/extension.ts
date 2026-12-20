@@ -1,13 +1,16 @@
 // Vergil for VS Code: a thin frontend over the `vergil serve` backend.
+import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { Backend, findBackend } from "./backend";
 import {
+  claudeInstallCommand,
   explanationMarkdown,
   groupSessions,
   lineSteps,
   nextAnnotation,
+  parseVersion,
   positionInSession,
   settingsEnv,
   sidebarGroups,
@@ -16,6 +19,7 @@ import {
   type Session,
   type SidebarState,
   type WebviewMessage,
+  withVergilIgnored,
 } from "./logic";
 import { Sidebar } from "./sidebar";
 import type { Annotation, Prompt, Resolved, Status } from "./types";
@@ -319,6 +323,8 @@ class Vergil implements vscode.CodeLensProvider {
         this.lines = undefined;
         this.updateViews();
         return;
+      case "connect":
+        return connectAgent(this.root, this.log);
     }
   }
 
@@ -526,6 +532,52 @@ class Vergil implements vscode.CodeLensProvider {
   }
 }
 
+/** Runs `claude --version`; undefined when Claude Code is not installed. */
+function claudeVersion(): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    execFile("claude", ["--version"], { timeout: 15000, shell: process.platform === "win32" }, (err, stdout) =>
+      resolve(err ? undefined : stdout.trim()),
+    );
+  });
+}
+
+/**
+ * Connects an agent to this project. Claude Code: installs the Vergil plugin
+ * from the marketplace in a visible terminal, and keeps .vergil/ out of git.
+ */
+async function connectAgent(root: string, log: vscode.OutputChannel): Promise<void> {
+  const pick = await vscode.window.showQuickPick(
+    [{ label: "Claude Code", description: t("installs the Vergil plugin"), id: "claude" }],
+    { title: t("Vergil: Connect an agent"), placeHolder: t("Which agent writes the code in this project?") },
+  );
+  if (!pick) return;
+  const version = await claudeVersion();
+  if (!version) {
+    const docs = t("Install Claude Code");
+    const choice = await vscode.window.showErrorMessage(t("Vergil: the claude command was not found. Install Claude Code, then connect again."), docs);
+    if (choice === docs) void vscode.env.openExternal(vscode.Uri.parse("https://code.claude.com/docs"));
+    return;
+  }
+  log.appendLine(`connect: Claude Code ${version}`);
+  const terminal = vscode.window.createTerminal({ name: t("Vergil: connect Claude Code"), cwd: root });
+  terminal.show();
+  terminal.sendText(claudeInstallCommand(parseVersion(version)));
+
+  const gitignore = path.join(root, ".gitignore");
+  const current = fs.existsSync(gitignore) ? fs.readFileSync(gitignore, "utf8") : undefined;
+  let ignored = "";
+  if (current !== undefined || fs.existsSync(path.join(root, ".git"))) {
+    const next = withVergilIgnored(current);
+    if (next !== undefined) {
+      fs.writeFileSync(gitignore, next);
+      ignored = " " + t("Added .vergil/ to .gitignore: explanations stay local unless you remove that line.");
+    }
+  }
+  void vscode.window.showInformationMessage(
+    t("Vergil: when the install finishes in the terminal, start (or restart) Claude Code in this folder.") + ignored,
+  );
+}
+
 /** Commands get an annotation id from links, lenses and the sidebar. */
 function idFrom(arg: unknown): string | undefined {
   return typeof arg === "string" ? arg : undefined;
@@ -590,6 +642,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("vergil.lines", (arg?: unknown) => vergil.lineByLine(arg)),
     vscode.commands.registerCommand("vergil.detail", (arg?: unknown) => vergil.detail(arg)),
     vscode.commands.registerCommand("vergil.goToSymbol", (s: string, f: string, l: number) => vergil.goToSymbol(s, f, l)),
+    vscode.commands.registerCommand("vergil.connect", () => connectAgent(root, log)),
     vscode.commands.registerCommand("vergil.refresh", () => vergil.refreshAll()),
     vscode.commands.registerCommand("vergil.restartBackend", () => {
       backend.restart();
