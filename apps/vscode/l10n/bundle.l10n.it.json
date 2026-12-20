@@ -57,9 +57,13 @@
   "installs the Vergil plugin": "installa il plugin Vergil",
   "Vergil: Connect an agent": "Vergil: collega un agente",
   "Which agent writes the code in this project?": "Quale agente scrive il codice in questo progetto?",
-  "Install Claude Code": "Installa Claude Code",
-  "Vergil: the claude command was not found. Install Claude Code, then connect again.": "Vergil: il comando claude non \u00e8 stato trovato. Installa Claude Code e collegalo di nuovo.",
-  "Vergil: connect Claude Code": "Vergil: collega Claude Code",
   "Added .vergil/ to .gitignore: explanations stay local unless you remove that line.": "Ho aggiunto .vergil/ al .gitignore: le spiegazioni restano locali finch\u00e9 non togli quella riga.",
-  "Vergil: when the install finishes in the terminal, start (or restart) Claude Code in this folder.": "Vergil: quando l'installazione nel terminale \u00e8 finita, avvia (o riavvia) Claude Code in questa cartella."
+  "Vergil: when the install finishes in the terminal, start (or restart) Claude Code in this folder.": "Vergil: quando l'installazione nel terminale \u00e8 finita, avvia (o riavvia) Claude Code in questa cartella.",
+  "Install {0}": "Installa {0}",
+  "Vergil: the {0} command was not found. Install {1}, then connect again.": "Vergil: il comando {0} non \u00e8 stato trovato. Installa {1} e collegalo di nuovo.",
+  "Vergil: connect {0}": "Vergil: collega {0}",
+  "Allow": "Consenti",
+  "Let Codex record explanations without asking each time? Vergil will add a setting for its annotate tool to {0}.": "Vuoi che Codex registri le spiegazioni senza chiedere ogni volta? Vergil aggiunger\u00e0 un'impostazione per il suo strumento annotate in {0}.",
+  "annotate only writes explanations under .vergil/ in your project.": "annotate scrive solo le spiegazioni in .vergil/ nel tuo progetto.",
+  "Vergil: when the install finishes, start Codex in this folder and trust the Vergil hooks when Codex asks: without them changes are not recorded.": "Vergil: quando l'installazione \u00e8 finita, avvia Codex in questa cartella e accetta gli hook di Vergil quando Codex lo chiede: senza di loro le modifiche non vengono registrate."
 }

@@ -11,8 +11,10 @@ import (
 
 	"github.com/Type-Here/vergil/internal/anchor"
 	"github.com/Type-Here/vergil/internal/changes"
+	"github.com/Type-Here/vergil/internal/codexpatch"
 	"github.com/Type-Here/vergil/internal/model"
 	"github.com/Type-Here/vergil/internal/patch"
+	"github.com/Type-Here/vergil/internal/shelledit"
 	"github.com/Type-Here/vergil/internal/store"
 )
 
@@ -31,7 +33,9 @@ type toolInput struct {
 // Payload is the subset of the hook stdin JSON that vergil uses.
 type Payload struct {
 	SessionID      string          `json:"session_id"`
-	PromptID       string          `json:"prompt_id"`
+	PromptID       string          `json:"prompt_id"` // Claude Code
+	TurnID         string          `json:"turn_id"`   // Codex
+	ToolUseID      string          `json:"tool_use_id"`
 	Cwd            string          `json:"cwd"`
 	HookEventName  string          `json:"hook_event_name"`
 	ToolName       string          `json:"tool_name"`
@@ -43,14 +47,22 @@ type Payload struct {
 
 // ProjectRoot picks the project directory for a hook invocation.
 func ProjectRoot(p Payload) string {
-	if d := os.Getenv("CLAUDE_PROJECT_DIR"); d != "" {
+	if d := os.Getenv("CLAUDE_PROJECT_DIR"); store.Expanded(d) {
 		return d
 	}
 	if p.Cwd != "" {
-		return p.Cwd
+		return store.FindRoot(p.Cwd)
 	}
 	d, _ := os.Getwd()
-	return d
+	return store.FindRoot(d)
+}
+
+// Turn is the id of the user turn: Claude Code's prompt_id, Codex's turn_id.
+func (p Payload) Turn() string {
+	if p.PromptID != "" {
+		return p.PromptID
+	}
+	return p.TurnID
 }
 
 // EditFromPayload builds an Edit from a PostToolUse payload. It returns
@@ -68,7 +80,7 @@ func EditFromPayload(p Payload, s *store.Store, now time.Time) (model.Edit, bool
 	if strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, store.DirName+"/") {
 		return model.Edit{}, false // outside the project, or our own files
 	}
-	e := model.Edit{ID: store.NewID("edit_"), Timestamp: now.UTC(), SessionID: p.SessionID, PromptID: p.PromptID, Tool: p.ToolName, File: rel}
+	e := model.Edit{ID: store.NewID("edit_"), Timestamp: now.UTC(), SessionID: p.SessionID, PromptID: p.Turn(), Tool: p.ToolName, File: rel}
 	after, err := os.ReadFile(s.Abs(rel))
 	afterLines := anchor.Lines(string(after))
 	if err == nil {
@@ -103,11 +115,112 @@ func PostToolUse(r io.Reader) error {
 	if err != nil {
 		return err
 	}
+	if p.ToolName == "Bash" {
+		base := model.Edit{Timestamp: time.Now().UTC(), SessionID: p.SessionID, PromptID: p.Turn(), Tool: p.ToolName}
+		edits, err := shelledit.After(s, p.ToolUseID, base)
+		if err != nil {
+			return err
+		}
+		for _, e := range edits {
+			if err := s.SaveEdit(e); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if p.ToolName == "apply_patch" {
+		for _, e := range EditsFromApplyPatch(p, s, time.Now()) {
+			if err := s.SaveEdit(e); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	e, ok := EditFromPayload(p, s, time.Now())
 	if !ok {
 		return nil
 	}
 	return s.SaveEdit(e)
+}
+
+// unknownHash marks an edit whose previous content could not be rebuilt:
+// it breaks the hash chain, so older edits of the file are not mapped
+// through it.
+const unknownHash = "sha256:unknown"
+
+// EditsFromApplyPatch builds one Edit per file changed by Codex's
+// apply_patch tool. The patch has no line numbers: they are found by
+// locating each hunk in the file as it is now (package codexpatch).
+func EditsFromApplyPatch(p Payload, s *store.Store, now time.Time) []model.Edit {
+	var in struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(p.ToolInput, &in) != nil || in.Command == "" {
+		var text string // some versions may send the patch as a bare string
+		if json.Unmarshal(p.ToolInput, &text) != nil {
+			return nil
+		}
+		in.Command = text
+	}
+	var resp string
+	if json.Unmarshal(p.ToolResponse, &resp) == nil && strings.HasPrefix(resp, "Exit code: ") && !strings.HasPrefix(resp, "Exit code: 0") {
+		return nil // the patch failed: nothing changed
+	}
+	files, err := codexpatch.Parse(in.Command)
+	if err != nil {
+		return nil
+	}
+	var out []model.Edit
+	for _, f := range files {
+		if f.Op == codexpatch.OpDelete {
+			continue // nothing left to explain in the file
+		}
+		rel := s.Rel(f.Target())
+		if strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "../") || strings.HasPrefix(rel, store.DirName+"/") {
+			continue
+		}
+		b, err := os.ReadFile(s.Abs(rel))
+		if err != nil {
+			continue
+		}
+		after := anchor.Lines(string(b))
+		e := model.Edit{ID: store.NewID("edit_"), Timestamp: now.UTC(), SessionID: p.SessionID, PromptID: p.Turn(),
+			Tool: p.ToolName, File: rel, AfterHash: anchor.Hash(after)}
+		switch f.Op {
+		case codexpatch.OpAdd:
+			e.Patch = codexpatch.AddHunks(after)
+		case codexpatch.OpUpdate:
+			hunks, before, err := codexpatch.Hunks(f, after)
+			if err != nil {
+				e.BeforeHash = unknownHash
+				break
+			}
+			e.Patch, e.BeforeHash = hunks, anchor.Hash(before)
+			if f.MoveTo != "" {
+				e.BeforeHash = unknownHash // the old path's history does not carry over
+			}
+		}
+		e.Ranges = patch.Touched(e.Patch, len(after))
+		out = append(out, e)
+	}
+	return out
+}
+
+// PreToolUse saves, before a shell command, the files git reports as
+// changed, so PostToolUse can tell what the command itself changed.
+func PreToolUse(r io.Reader) error {
+	var p Payload
+	if err := json.NewDecoder(r).Decode(&p); err != nil {
+		return err
+	}
+	if p.ToolName != "Bash" || p.ToolUseID == "" {
+		return nil
+	}
+	s, err := store.New(ProjectRoot(p))
+	if err != nil {
+		return err
+	}
+	return shelledit.Before(s, p.ToolUseID, time.Now())
 }
 
 // UserPromptSubmit records the user's request, so the IDE can title the
@@ -118,7 +231,7 @@ func UserPromptSubmit(r io.Reader) error {
 		return err
 	}
 	text := strings.TrimSpace(p.Prompt)
-	if p.PromptID == "" || text == "" {
+	if p.Turn() == "" || text == "" {
 		return nil
 	}
 	if rs := []rune(text); len(rs) > model.PromptTextMax {
@@ -128,7 +241,7 @@ func UserPromptSubmit(r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	return s.SavePrompt(model.Prompt{ID: p.PromptID, SessionID: p.SessionID, Text: text, Timestamp: time.Now().UTC()})
+	return s.SavePrompt(model.Prompt{ID: p.Turn(), SessionID: p.SessionID, Text: text, Timestamp: time.Now().UTC()})
 }
 
 // StopDecision is written to stdout to keep Claude working.
@@ -159,8 +272,8 @@ func Stop(r io.Reader, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	turn := changes.Turn{SessionID: p.SessionID, PromptID: p.PromptID}
-	if p.PromptID == "" { // older Claude Code: fall back to the newest edit's turn
+	turn := changes.Turn{SessionID: p.SessionID, PromptID: p.Turn()}
+	if turn.PromptID == "" { // older Claude Code: fall back to the newest edit's turn
 		var ok bool
 		if turn, ok = changes.SessionTurn(edits, p.SessionID); !ok {
 			return nil

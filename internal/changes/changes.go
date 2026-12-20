@@ -33,7 +33,7 @@ func ForFile(edits []model.Edit, totalLines int) []Change {
 	start := 0
 	for i := len(edits) - 1; i > 0; i-- {
 		a, b := edits[i-1].AfterHash, edits[i].BeforeHash
-		if a != "" && b != "" && a != b || b == "" && edits[i].Tool == "Write" {
+		if a != "" && b != "" && a != b || b == "" { // unknown previous content: cannot map through
 			start = i
 			break
 		}

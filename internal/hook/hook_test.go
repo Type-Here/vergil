@@ -110,3 +110,51 @@ func TestUserPromptSubmit(t *testing.T) {
 		t.Fatalf("got %+v", ps)
 	}
 }
+
+// Payload shape captured from Codex CLI 0.179 (PostToolUse, apply_patch).
+func TestApplyPatchFromCodex(t *testing.T) {
+	root := t.TempDir()
+	os.Mkdir(filepath.Join(root, ".git"), 0o755)
+	os.MkdirAll(filepath.Join(root, "sub"), 0o755)
+	os.WriteFile(filepath.Join(root, "a.js"), []byte("function add(a, b) {\n  if (a < 0 || b < 0) {\n    throw new Error('neg');\n  }\n  return a + b;\n}\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "b.js"), []byte("export function twice(x) {\n  return x * 2;\n}\n"), 0o644)
+	t.Setenv("CLAUDE_PROJECT_DIR", "${CLAUDE_PROJECT_DIR}") // unexpanded: ignored
+	patchText := "*** Begin Patch\n*** Update File: a.js\n@@\n function add(a, b) {\n+  if (a < 0 || b < 0) {\n+    throw new Error('neg');\n+  }\n   return a + b;\n }\n*** Add File: b.js\n+export function twice(x) {\n+  return x * 2;\n+}\n*** Delete File: gone.js\n*** End Patch"
+	in, _ := json.Marshal(map[string]any{
+		"session_id": "s1", "turn_id": "t1", "cwd": root, "hook_event_name": "PostToolUse", "tool_name": "apply_patch",
+		"tool_input":    map[string]any{"command": patchText},
+		"tool_response": "Exit code: 0\nWall time: 0.1 seconds\nOutput:\nSuccess. Updated the following files:\nA b.js\nM a.js\n",
+	})
+	if err := PostToolUse(bytes.NewReader(in)); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := store.New(root)
+	edits, _ := s.Edits()
+	if len(edits) != 2 {
+		t.Fatalf("want 2 edits (delete skipped), got %+v", edits)
+	}
+	byFile := map[string]model.Edit{edits[0].File: edits[0], edits[1].File: edits[1]}
+	a, b := byFile["a.js"], byFile["b.js"]
+	if a.PromptID != "t1" || a.Tool != "apply_patch" || len(a.Ranges) != 1 || a.Ranges[0] != (model.Range{StartLine: 2, EndLine: 4}) ||
+		a.BeforeHash != anchor.Hash([]string{"function add(a, b) {", "  return a + b;", "}"}) {
+		t.Fatalf("a.js: %+v", a)
+	}
+	if b.BeforeHash != "" || len(b.Ranges) != 1 || b.Ranges[0].EndLine != 3 {
+		t.Fatalf("b.js: %+v", b)
+	}
+
+	// A failed patch records nothing.
+	in, _ = json.Marshal(map[string]any{"session_id": "s1", "cwd": root, "tool_name": "apply_patch",
+		"tool_input": map[string]any{"command": patchText}, "tool_response": "Exit code: 1\nOutput:\nerror"})
+	PostToolUse(bytes.NewReader(in))
+	if edits, _ := s.Edits(); len(edits) != 2 {
+		t.Fatal("failed patch recorded")
+	}
+
+	// The Stop hook of the same turn (Codex: turn_id) finds nothing to explain only after annotations.
+	var out bytes.Buffer
+	stop, _ := json.Marshal(map[string]any{"session_id": "s1", "turn_id": "t1", "cwd": filepath.Join(root, "sub"), "stop_hook_active": false})
+	if err := Stop(bytes.NewReader(stop), &out); err != nil || !strings.Contains(out.String(), "a.js lines 2-4 (in add)") {
+		t.Fatalf("stop: %v %q", err, out.String())
+	}
+}

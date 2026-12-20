@@ -331,6 +331,14 @@ func Instructions(language string) string {
 func New(st *store.Store, cfg config.Config) *mcp.Server {
 	srv := &Server{Store: st, Now: time.Now, Language: cfg.Language}
 	m := mcp.NewServer(&mcp.Implementation{Name: "vergil", Version: Version}, &mcp.ServerOptions{Instructions: Instructions(cfg.Language)})
-	mcp.AddTool(m, &mcp.Tool{Name: "annotate", Description: annotateDescription}, srv.Annotate)
+	no := false
+	mcp.AddTool(m, &mcp.Tool{
+		Name:        "annotate",
+		Description: annotateDescription,
+		// It only writes explanations under .vergil/: never the user's code,
+		// nothing outside the project. Agents that gate destructive tools
+		// (Codex) can then run it without asking.
+		Annotations: &mcp.ToolAnnotations{Title: "Record why the code changed", DestructiveHint: &no, IdempotentHint: true, OpenWorldHint: &no},
+	}, srv.Annotate)
 	return m
 }

@@ -45,3 +45,20 @@ func TestRel(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestFindRoot(t *testing.T) {
+	root := t.TempDir()
+	deep := filepath.Join(root, "a", "b")
+	os.MkdirAll(deep, 0o755)
+	os.Mkdir(filepath.Join(root, ".git"), 0o755)
+	if got := FindRoot(deep); got != root {
+		t.Fatalf("git root: %s", got)
+	}
+	os.Mkdir(filepath.Join(root, "a", DirName), 0o755)
+	if got := FindRoot(deep); got != filepath.Join(root, "a") {
+		t.Fatalf(".vergil wins over .git: %s", got)
+	}
+	if Expanded("${CLAUDE_PROJECT_DIR}") || Expanded("") || !Expanded("/x") {
+		t.Fatal("Expanded")
+	}
+}

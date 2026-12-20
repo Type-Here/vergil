@@ -1,11 +1,13 @@
 // Vergil for VS Code: a thin frontend over the `vergil serve` backend.
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { Backend, findBackend } from "./backend";
 import {
   claudeInstallCommand,
+  codexInstallCommand,
   explanationMarkdown,
   groupSessions,
   lineSteps,
@@ -19,6 +21,7 @@ import {
   type Session,
   type SidebarState,
   type WebviewMessage,
+  withCodexApproval,
   withVergilIgnored,
 } from "./logic";
 import { Sidebar } from "./sidebar";
@@ -532,49 +535,79 @@ class Vergil implements vscode.CodeLensProvider {
   }
 }
 
-/** Runs `claude --version`; undefined when Claude Code is not installed. */
-function claudeVersion(): Promise<string | undefined> {
+/** Runs `<cli> --version`; undefined when the command is not installed. */
+function cliVersion(cli: string): Promise<string | undefined> {
   return new Promise((resolve) => {
-    execFile("claude", ["--version"], { timeout: 15000, shell: process.platform === "win32" }, (err, stdout) =>
+    execFile(cli, ["--version"], { timeout: 15000, shell: process.platform === "win32" }, (err, stdout) =>
       resolve(err ? undefined : stdout.trim()),
     );
   });
 }
 
+/** Adds .vergil/ to the project's .gitignore; returns a sentence for the user, or "". */
+function ignoreVergil(root: string): string {
+  const gitignore = path.join(root, ".gitignore");
+  const current = fs.existsSync(gitignore) ? fs.readFileSync(gitignore, "utf8") : undefined;
+  if (current === undefined && !fs.existsSync(path.join(root, ".git"))) return "";
+  const next = withVergilIgnored(current);
+  if (next === undefined) return "";
+  fs.writeFileSync(gitignore, next);
+  return " " + t("Added .vergil/ to .gitignore: explanations stay local unless you remove that line.");
+}
+
 /**
- * Connects an agent to this project. Claude Code: installs the Vergil plugin
- * from the marketplace in a visible terminal, and keeps .vergil/ out of git.
+ * Connects an agent to this project: installs the Vergil plugin from the
+ * marketplace in a visible terminal and keeps .vergil/ out of git.
  */
 async function connectAgent(root: string, log: vscode.OutputChannel): Promise<void> {
   const pick = await vscode.window.showQuickPick(
-    [{ label: "Claude Code", description: t("installs the Vergil plugin"), id: "claude" }],
+    [
+      { label: "Claude Code", description: t("installs the Vergil plugin"), id: "claude" as const },
+      { label: "Codex CLI", description: t("installs the Vergil plugin"), id: "codex" as const },
+    ],
     { title: t("Vergil: Connect an agent"), placeHolder: t("Which agent writes the code in this project?") },
   );
   if (!pick) return;
-  const version = await claudeVersion();
+  const cli = pick.id;
+  const version = await cliVersion(cli);
   if (!version) {
-    const docs = t("Install Claude Code");
-    const choice = await vscode.window.showErrorMessage(t("Vergil: the claude command was not found. Install Claude Code, then connect again."), docs);
-    if (choice === docs) void vscode.env.openExternal(vscode.Uri.parse("https://code.claude.com/docs"));
+    const docs = t("Install {0}", pick.label);
+    const url = cli === "claude" ? "https://code.claude.com/docs" : "https://developers.openai.com/codex/cli";
+    const choice = await vscode.window.showErrorMessage(t("Vergil: the {0} command was not found. Install {1}, then connect again.", cli, pick.label), docs);
+    if (choice === docs) void vscode.env.openExternal(vscode.Uri.parse(url));
     return;
   }
-  log.appendLine(`connect: Claude Code ${version}`);
-  const terminal = vscode.window.createTerminal({ name: t("Vergil: connect Claude Code"), cwd: root });
+  log.appendLine(`connect: ${pick.label} ${version}`);
+  const terminal = vscode.window.createTerminal({ name: t("Vergil: connect {0}", pick.label), cwd: root });
   terminal.show();
-  terminal.sendText(claudeInstallCommand(parseVersion(version)));
+  terminal.sendText(cli === "claude" ? claudeInstallCommand(parseVersion(version)) : codexInstallCommand());
+  const ignored = ignoreVergil(root);
 
-  const gitignore = path.join(root, ".gitignore");
-  const current = fs.existsSync(gitignore) ? fs.readFileSync(gitignore, "utf8") : undefined;
-  let ignored = "";
-  if (current !== undefined || fs.existsSync(path.join(root, ".git"))) {
-    const next = withVergilIgnored(current);
-    if (next !== undefined) {
-      fs.writeFileSync(gitignore, next);
-      ignored = " " + t("Added .vergil/ to .gitignore: explanations stay local unless you remove that line.");
+  if (cli === "claude") {
+    void vscode.window.showInformationMessage(
+      t("Vergil: when the install finishes in the terminal, start (or restart) Claude Code in this folder.") + ignored,
+    );
+    return;
+  }
+  // Codex asks before every MCP tool call unless the tool is allowed in its config.
+  const config = path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "config.toml");
+  const current = fs.existsSync(config) ? fs.readFileSync(config, "utf8") : undefined;
+  const next = withCodexApproval(current);
+  if (next !== undefined) {
+    const allow = t("Allow");
+    const choice = await vscode.window.showInformationMessage(
+      t("Let Codex record explanations without asking each time? Vergil will add a setting for its annotate tool to {0}.", config),
+      { modal: true, detail: t("annotate only writes explanations under .vergil/ in your project.") },
+      allow,
+    );
+    if (choice === allow) {
+      fs.mkdirSync(path.dirname(config), { recursive: true });
+      fs.writeFileSync(config, next);
+      log.appendLine(`connect: allowed annotate in ${config}`);
     }
   }
   void vscode.window.showInformationMessage(
-    t("Vergil: when the install finishes in the terminal, start (or restart) Claude Code in this folder.") + ignored,
+    t("Vergil: when the install finishes, start Codex in this folder and trust the Vergil hooks when Codex asks: without them changes are not recorded.") + ignored,
   );
 }
 

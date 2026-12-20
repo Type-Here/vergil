@@ -34,6 +34,34 @@ func New(root string) (*Store, error) {
 
 func (s *Store) dir(sub string) string { return filepath.Join(s.Root, DirName, sub) }
 
+// FindRoot returns the project root for a directory: the nearest ancestor
+// (or the directory itself) holding .vergil/, else the nearest holding .git,
+// else the directory. Agents that start in a subfolder still share the
+// project's .vergil/ with the IDE.
+func FindRoot(start string) string {
+	abs, err := filepath.Abs(start)
+	if err != nil {
+		return start
+	}
+	for _, marker := range []string{DirName, ".git"} {
+		for dir := abs; ; dir = filepath.Dir(dir) {
+			if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
+				return dir
+			}
+			if filepath.Dir(dir) == dir {
+				break
+			}
+		}
+	}
+	return abs
+}
+
+// Expanded reports whether an environment value is usable: set, and not a
+// placeholder an agent left unexpanded (e.g. "${CLAUDE_PROJECT_DIR}").
+func Expanded(v string) bool {
+	return v != "" && !strings.Contains(v, "${")
+}
+
 // NewID returns a sortable unique id with the given prefix, e.g. "ann_".
 func NewID(prefix string) string {
 	var b [5]byte

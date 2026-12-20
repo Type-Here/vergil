@@ -1,6 +1,6 @@
 # Vergil
 
-Vergil explains the code Claude writes while it writes it. Every block that Claude Code adds, changes or removes gets a short explanation of why it was done this way, which you read and approve right next to the code in your IDE.
+Vergil explains the code your coding agent writes while it writes it. Every block that Claude Code or Codex CLI adds, changes or removes gets a short explanation of why it was done this way, which you read and approve right next to the code in your IDE.
 
 It is meant for developers who need to justify every line they ship (code review, audits, regulated work) and for anyone who wants to learn from the model instead of just receiving code.
 
@@ -11,7 +11,8 @@ It is meant for developers who need to justify every line they ship (code review
 ```
 Claude Code + vergil plugin
   output style "guided"   -> asks Claude for one annotate call per turn: symbol + why per changed block
-  PostToolUse hook        -> records the real diff of each edit (.vergil/edits/)
+  PostToolUse hook        -> records the real diff of each edit (.vergil/edits/), including
+                             Codex apply_patch and files changed by shell commands (git)
   Stop hook               -> reminds Claude of changed lines left without an explanation
   UserPromptSubmit hook   -> records the request, used to title its group of changes
   MCP server "annotate"   -> locates each symbol, derives lines and kind (added/modified/removed)
@@ -57,7 +58,13 @@ Vergil has two parts: the VS Code extension, which shows the explanations, and t
    claude plugin install vergil --marketplace Type-Here/vergil
    ```
    On Claude Code versions before 2.1.292: `claude plugin marketplace add Type-Here/vergil`, then `claude plugin install vergil@vergil`. On first use the plugin downloads the `vergil` binary of its version from the GitHub release and checks it against the release's `SHA256SUMS`.
-3. Start Claude Code in your project and ask for a change. The plugin tells Claude to explain each turn's changes; `/output-style vergil:guided` additionally keeps the chat replies short.
+   **Codex CLI.** The same plugin works in Codex: run **Vergil: Connect an Agent** and pick Codex CLI, or `codex plugin marketplace add Type-Here/vergil` and `codex plugin add vergil@vergil`. Codex asks before every MCP tool call unless the tool is allowed; *Connect an Agent* offers to add this to `~/.codex/config.toml`:
+   ```toml
+   [plugins."vergil@vergil".mcp_servers.vergil.tools.annotate]
+   approval_mode = "approve"
+   ```
+   Trust the Vergil hooks when Codex asks: without them, changes are not recorded.
+3. Start Claude Code (or Codex) in your project and ask for a change. The plugin tells Claude to explain each turn's changes; `/output-style vergil:guided` additionally keeps the chat replies short.
 
 Explanations are stored in `.vergil/` in your project. *Connect an Agent* adds it to `.gitignore`; remove that line to share explanations with your team.
 

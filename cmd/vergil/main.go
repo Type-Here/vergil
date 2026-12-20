@@ -21,7 +21,7 @@ var version = "0.1.0-dev"
 
 const usage = `usage:
   vergil mcp   [--root DIR]        run the MCP server on stdio
-  vergil hook  post-tool-use|stop|user-prompt-submit
+  vergil hook  pre-tool-use|post-tool-use|stop|user-prompt-submit
                                    handle a Claude Code hook event (JSON on stdin)
   vergil serve [--root DIR]        run the IDE backend (JSON-RPC on stdio)
   vergil version
@@ -30,8 +30,9 @@ const usage = `usage:
 func rootFlag(args []string) string {
 	fs := flag.NewFlagSet("vergil", flag.ExitOnError)
 	def := os.Getenv("VERGIL_PROJECT_DIR")
-	if def == "" {
-		def, _ = os.Getwd()
+	if !store.Expanded(def) { // unset, or a placeholder the agent did not expand
+		wd, _ := os.Getwd()
+		def = store.FindRoot(wd)
 	}
 	root := fs.String("root", def, "project root")
 	fs.Parse(args)
@@ -66,6 +67,8 @@ func run(args []string) error {
 			return fmt.Errorf("missing hook event\n%s", usage)
 		}
 		switch args[1] {
+		case "pre-tool-use":
+			return hook.PreToolUse(os.Stdin)
 		case "post-tool-use":
 			return hook.PostToolUse(os.Stdin)
 		case "stop":

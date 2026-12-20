@@ -321,3 +321,23 @@ export function withVergilIgnored(content: string | undefined): string | undefin
   const sep = base === "" || base.endsWith("\n") ? "" : "\n";
   return `${base}${sep}# Vergil explanations (local; remove to share them with your team)\n.vergil/\n`;
 }
+
+/** Shell commands that install the Vergil plugin for Codex CLI. */
+export function codexInstallCommand(): string {
+  return `codex plugin marketplace add ${MARKETPLACE}; codex plugin add vergil@vergil`;
+}
+
+/** The Codex setting that lets annotate run without an approval prompt. */
+export const CODEX_APPROVAL_TABLE = '[plugins."vergil@vergil".mcp_servers.vergil.tools.annotate]';
+
+/**
+ * Returns the Codex config.toml content with annotate allowed to run without
+ * approval, or undefined when the setting is already there. Appending a new
+ * table at the end keeps the rest of the file untouched.
+ */
+export function withCodexApproval(content: string | undefined): string | undefined {
+  const base = content ?? "";
+  if (base.includes(CODEX_APPROVAL_TABLE)) return undefined;
+  const sep = base === "" ? "" : base.endsWith("\n\n") ? "" : base.endsWith("\n") ? "\n" : "\n\n";
+  return `${base}${sep}# Vergil: record explanations without an approval prompt (it only writes .vergil/)\n${CODEX_APPROVAL_TABLE}\napproval_mode = "approve"\n`;
+}

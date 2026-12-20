@@ -1,7 +1,7 @@
 {
   "name": "vergil",
   "version": "0.1.0",
-  "description": "Explains the code Claude writes, block by block, so you can read and approve every change in your IDE.",
+  "description": "Explains the code your agent (Claude Code or Codex) writes, block by block, so you can read and approve every change in your IDE.",
   "author": {
     "name": "Type-Here"
   },

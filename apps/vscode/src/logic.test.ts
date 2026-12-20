@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { claudeInstallCommand, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
+import { claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -110,5 +110,18 @@ describe("connect", () => {
     expect(withVergilIgnored(undefined)).toContain(".vergil/\n");
     expect(withVergilIgnored("node_modules/")).toStartWith("node_modules/\n# Vergil");
     for (const already of ["dist/\n.vergil/\n", "/.vergil\n", ".vergil/**\n"]) expect(withVergilIgnored(already)).toBeUndefined();
+  });
+});
+
+describe("codex", () => {
+  test("installs from the same marketplace", () => {
+    expect(codexInstallCommand()).toBe("codex plugin marketplace add Type-Here/vergil; codex plugin add vergil@vergil");
+  });
+
+  test("appends the approval table once", () => {
+    const next = withCodexApproval('model = "x"\n')!;
+    expect(next).toBe('model = "x"\n\n# Vergil: record explanations without an approval prompt (it only writes .vergil/)\n[plugins."vergil@vergil".mcp_servers.vergil.tools.annotate]\napproval_mode = "approve"\n');
+    expect(withCodexApproval(next)).toBeUndefined();
+    expect(withCodexApproval(undefined)).toStartWith("# Vergil");
   });
 });
