@@ -1,0 +1,6 @@
+{
+  "name": "vergil-demo-shop",
+  "private": true,
+  "type": "module",
+  "description": "Tiny shop used to try Vergil end to end."
+}
