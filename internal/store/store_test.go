@@ -1,0 +1,47 @@
+package store
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/Type-Here/vergil/internal/model"
+)
+
+func TestRoundTripAndStatus(t *testing.T) {
+	s, _ := New(t.TempDir())
+	a := model.Annotation{ID: NewID("ann_"), Kind: model.KindAdded, Summary: "x", Status: model.StatusPending,
+		Anchor: model.Anchor{File: "a.go", Range: model.Range{StartLine: 1, EndLine: 2}}}
+	if err := s.SaveAnnotation(a); err != nil {
+		t.Fatal(err)
+	}
+	// A corrupt file must not break reading.
+	os.WriteFile(filepath.Join(s.Root, DirName, "annotations", "bad.json"), []byte("{"), 0o644)
+	got, err := s.Annotations()
+	if err != nil || len(got) != 1 || got[0].Summary != "x" {
+		t.Fatalf("got %v %v", got, err)
+	}
+	if _, err := s.SetStatus(a.ID, model.StatusApproved); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := s.Annotation(a.ID)
+	if b.Status != model.StatusApproved {
+		t.Fatalf("status %s", b.Status)
+	}
+	if _, err := s.SetStatus(a.ID, "nope"); err == nil {
+		t.Fatal("expected invalid status error")
+	}
+	if _, err := s.Annotation("../x"); err == nil {
+		t.Fatal("expected path rejection")
+	}
+}
+
+func TestRel(t *testing.T) {
+	s, _ := New("/p/root")
+	if r := s.Rel("/p/root/src/a.ts"); r != "src/a.ts" {
+		t.Fatal(r)
+	}
+	if r := s.Rel("/elsewhere/a.ts"); r != "/elsewhere/a.ts" {
+		t.Fatal(r)
+	}
+}

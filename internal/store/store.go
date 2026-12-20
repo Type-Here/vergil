@@ -1,0 +1,161 @@
+// Package store reads and writes the .vergil/ directory of a project.
+package store
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Type-Here/vergil/internal/model"
+)
+
+const DirName = ".vergil"
+
+// Store is rooted at a project directory.
+type Store struct {
+	Root string // project root (absolute)
+}
+
+func New(root string) (*Store, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	return &Store{Root: abs}, nil
+}
+
+func (s *Store) dir(sub string) string { return filepath.Join(s.Root, DirName, sub) }
+
+// NewID returns a sortable unique id with the given prefix, e.g. "ann_".
+func NewID(prefix string) string {
+	var b [5]byte
+	_, _ = rand.Read(b[:])
+	return fmt.Sprintf("%s%013d%s", prefix, time.Now().UnixMilli(), hex.EncodeToString(b[:]))
+}
+
+// Rel converts a path to a project-relative, slash-separated path.
+// Paths outside the project are returned cleaned but unchanged.
+func (s *Store) Rel(p string) string {
+	if !filepath.IsAbs(p) {
+		return filepath.ToSlash(filepath.Clean(p))
+	}
+	r, err := filepath.Rel(s.Root, p)
+	if err != nil || strings.HasPrefix(r, "..") {
+		return filepath.ToSlash(filepath.Clean(p))
+	}
+	return filepath.ToSlash(r)
+}
+
+// Abs converts a project-relative path to an absolute one.
+func (s *Store) Abs(rel string) string {
+	if filepath.IsAbs(rel) {
+		return rel
+	}
+	return filepath.Join(s.Root, filepath.FromSlash(rel))
+}
+
+func writeJSON(path string, v any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return os.Rename(tmp.Name(), path) // atomic: watchers never see half-written files
+}
+
+func readAll[T any](dir string) ([]T, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []T
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		var v T
+		if err := json.Unmarshal(b, &v); err != nil {
+			continue // skip corrupt or foreign files instead of failing the whole read
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func (s *Store) SaveAnnotation(a model.Annotation) error {
+	return writeJSON(filepath.Join(s.dir("annotations"), a.ID+".json"), a)
+}
+
+func (s *Store) SaveEdit(e model.Edit) error {
+	return writeJSON(filepath.Join(s.dir("edits"), e.ID+".json"), e)
+}
+
+// Annotations returns all annotations, oldest first.
+func (s *Store) Annotations() ([]model.Annotation, error) {
+	as, err := readAll[model.Annotation](s.dir("annotations"))
+	sort.Slice(as, func(i, j int) bool { return as[i].ID < as[j].ID })
+	return as, err
+}
+
+// Edits returns all recorded edits, oldest first.
+func (s *Store) Edits() ([]model.Edit, error) {
+	es, err := readAll[model.Edit](s.dir("edits"))
+	sort.Slice(es, func(i, j int) bool { return es[i].ID < es[j].ID })
+	return es, err
+}
+
+func (s *Store) Annotation(id string) (model.Annotation, error) {
+	var a model.Annotation
+	if strings.ContainsAny(id, `/\`) {
+		return a, fmt.Errorf("invalid annotation id %q", id)
+	}
+	b, err := os.ReadFile(filepath.Join(s.dir("annotations"), id+".json"))
+	if err != nil {
+		return a, err
+	}
+	err = json.Unmarshal(b, &a)
+	return a, err
+}
+
+// SetStatus updates the status of one annotation.
+func (s *Store) SetStatus(id string, st model.Status) (model.Annotation, error) {
+	if !st.Valid() {
+		return model.Annotation{}, fmt.Errorf("invalid status %q", st)
+	}
+	a, err := s.Annotation(id)
+	if err != nil {
+		return a, err
+	}
+	a.Status = st
+	return a, s.SaveAnnotation(a)
+}

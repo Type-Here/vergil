@@ -259,3 +259,12 @@ replay_pid*
 .claude/
 /*.md
 !README.md
+
+# Internal documents (not committed)
+/docs/
+node_modules/
+*.vsix
+
+# Vergil data of the demo project
+examples/demo-repo/.vergil/
+!apps/vscode/.vscode/
