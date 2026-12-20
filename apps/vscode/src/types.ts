@@ -31,6 +31,15 @@ export interface LineNote {
   text: string;
 }
 
+/** A question asked in the line-by-line mode; lines relative to the block. */
+export interface QA {
+  lines: [number, number];
+  question: string;
+  answer: string;
+  model: string;
+  at: string;
+}
+
 export interface DetailInfo {
   generatedAt: string;
   model: string;
@@ -53,6 +62,7 @@ export interface Annotation {
   language?: string;
   lineByLine?: LineNote[] | null;
   detail?: DetailInfo;
+  qa?: QA[];
   status: Status;
 }
 
@@ -70,4 +80,52 @@ export interface Prompt {
   sessionId: string;
   text: string;
   timestamp: string;
+}
+
+/** setup/status: how Vergil is set up for this project. */
+export interface SetupAgent {
+  id: "claude" | "codex";
+  name: string;
+  cli: boolean;
+  connected: boolean;
+  version?: string;
+  needsApproval?: boolean;
+}
+
+export interface SetupSetting {
+  value: string;
+  source: "default" | "user file" | "project file" | "environment";
+}
+
+export interface SetupStatus {
+  version: string;
+  root: string;
+  language: SetupSetting;
+  detailProvider: SetupSetting;
+  detailModel: SetupSetting;
+  userFile: string;
+  projectFile: string;
+  configError?: string;
+  agents: SetupAgent[];
+}
+
+/** setup/testDetail */
+export interface DetailCheck {
+  ok: boolean;
+  model?: string;
+  millis: number;
+  error?: string;
+}
+
+/** symbols/explain: the detail of code no annotation covers. */
+export interface CodeDetail {
+  symbol: string;
+  file: string;
+  range: Range;
+  summary: string;
+  lineByLine?: LineNote[] | null;
+  model: string;
+  cached: boolean;
+  /** Questions asked in this session (not stored). */
+  qa?: QA[];
 }

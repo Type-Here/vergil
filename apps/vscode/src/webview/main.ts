@@ -1,6 +1,6 @@
 // Sidebar webview: renders the state the extension sends and reports clicks.
 // It holds no logic: everything it shows is computed in logic.ts.
-import type { LinesView, SidebarGroup, SidebarItem, SidebarState, WebviewMessage } from "../logic";
+import type { LinesView, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, WebviewMessage } from "../logic";
 
 declare function acquireVsCodeApi(): { postMessage(msg: unknown): void };
 
@@ -96,6 +96,7 @@ function lines(v: LinesView): HTMLElement {
     { class: "lines-head" },
     h("div", { class: "row" }, h("span", { class: "label accent" }, s.lineByLine), h("a", { class: "link", onclick: () => post({ type: "list" }) }, `\u2190 ${s.backToList}`)),
     h("div", { class: "symbol big" }, v.symbol),
+    v.summary && !v.loading ? h("div", { class: "summary" }, v.summary) : undefined,
   );
   if (total) {
     const seg = h("div", { class: "segments" });
@@ -113,22 +114,100 @@ function lines(v: LinesView): HTMLElement {
     if (v.stale) {
       body.append(h("div", { class: "card warn row" }, h("span", {}, `\u26a0 ${s.stale}`), h("button", { class: "secondary", onclick: () => post({ type: "regenerate", id: v.id }) }, s.regenerate)));
     }
-    v.steps.forEach((st, i) =>
-      body.append(h("div", { class: `step${i === v.index ? " active" : ""}`, onclick: () => post({ type: "step", index: i }) }, h("span", { class: "where" }, st.label), h("span", { class: "text" }, st.text))),
-    );
+    v.steps.forEach((st, i) => {
+      const text = h("div", { class: "text" }, st.text);
+      for (const q of st.qa) text.append(h("div", { class: "qa" }, h("div", { class: "q" }, q.question), h("div", { class: "a" }, q.answer)));
+      body.append(h("div", { class: `step${i === v.index ? " active" : ""}`, onclick: () => post({ type: "step", index: i }) }, h("span", { class: "where" }, st.label), text));
+    });
   }
+  const askBox = total && !v.loading ? ask(v) : undefined;
   const foot = h(
     "div",
     { class: "lines-foot" },
     h("button", { class: "secondary", disabled: !total || v.index === 0, onclick: () => post({ type: "step", index: v.index - 1 }) }, `\u2190 ${s.back}`),
     h("button", { class: "primary", disabled: !total || v.index >= total - 1, onclick: () => post({ type: "step", index: v.index + 1 }) }, `${s.next} \u2192`),
   );
-  return h("div", { class: "lines" }, head, body, foot);
+  return h("div", { class: "lines" }, head, body, askBox, foot);
+}
+
+let draft = ""; // survives re-renders while the user types
+
+function ask(v: LinesView): HTMLElement {
+  const s = state!.strings;
+  const input = h("input", { class: "ask-input" }) as HTMLInputElement;
+  input.placeholder = s.askPlaceholder ?? "";
+  input.value = draft;
+  input.disabled = !!v.asking;
+  input.addEventListener("input", () => (draft = input.value));
+  const send = () => {
+    const q = input.value.trim();
+    if (!q || v.asking) return;
+    draft = "";
+    post({ type: "ask", question: q });
+  };
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation(); // arrows move the caret, not the steps
+    if (e.key === "Enter") send();
+  });
+  const box = h(
+    "div",
+    { class: "ask" },
+    h("div", { class: "caption" }, s.askLabel),
+    h("div", { class: "ask-row" }, input, h("button", { class: "secondary small", disabled: !!v.asking, onclick: send }, v.asking ? s.asking : s.ask)),
+  );
+  if (v.askError) box.append(h("div", { class: "test error" }, v.askError));
+  return box;
+}
+
+function setupRow(r: SetupRow): HTMLElement {
+  const row = h(
+    "div",
+    { class: `setup-row ${r.state ?? ""}` },
+    h("span", { class: "setup-label" }, r.label),
+    h("div", { class: "setup-value" }, h("div", { class: "setup-main" }, r.value), r.note ? h("div", { class: "meta" }, r.note) : undefined),
+  );
+  if (r.action) {
+    const msg = r.action.message;
+    row.append(h("button", { class: "secondary small", onclick: () => post(msg) }, r.action.label));
+  }
+  return row;
+}
+
+let setupOpen: boolean | undefined; // the user's choice wins over the default
+
+function setup(v: SetupView): HTMLElement {
+  const s = state!.strings;
+  const d = h("details", { class: "setup" });
+  d.open = setupOpen ?? v.open;
+  d.addEventListener("toggle", () => (setupOpen = d.open));
+  d.append(h("summary", { class: "label" }, s.setup));
+  if (v.error) d.append(h("div", { class: "card warn" }, `\u26a0 ${v.error}`));
+  d.append(h("div", { class: "label sub" }, s.agents), ...v.agents.map(setupRow));
+  if (v.devPlugin) d.append(h("div", { class: "meta dev" }, v.devPlugin));
+  d.append(h("div", { class: "label sub" }, s.settings), ...v.settings.map(setupRow));
+  if (v.test) d.append(h("div", { class: `test ${v.test.state}` }, v.test.text));
+  d.append(
+    h(
+      "div",
+      { class: "setup-links" },
+      h("a", { class: "link", onclick: () => post({ type: "openSettings" }) }, s.openSettings),
+      " \u00b7 ",
+      h("a", { class: "link", onclick: () => post({ type: "openConfig", scope: "user" }) }, s.userFile),
+      " \u00b7 ",
+      h("a", { class: "link", onclick: () => post({ type: "openConfig", scope: "project" }) }, s.projectFile),
+    ),
+  );
+  return d;
 }
 
 function render(): void {
   if (!state) return;
-  root.replaceChildren(state.mode === "lines" && state.lines ? lines(state.lines) : list());
+  const main = state.mode === "lines" && state.lines ? lines(state.lines) : list();
+  if (state.mode !== "lines" && state.setup) {
+    root.replaceChildren(h("div", { class: "layout" }, h("div", { class: "main" }, main), setup(state.setup)));
+  } else {
+    root.replaceChildren(main);
+  }
   root.querySelector(".step.active")?.scrollIntoView({ block: "nearest" });
 }
 

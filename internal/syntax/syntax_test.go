@@ -160,3 +160,33 @@ func TestUnsupportedAndBroken(t *testing.T) {
 		t.Fatalf("broken file: %+v", o)
 	}
 }
+
+func calls(t *testing.T, path, src string) []string {
+	t.Helper()
+	o, _ := Parse(path, src)
+	var out []string
+	for _, c := range o.Calls {
+		out = append(out, fmt.Sprintf("%s:%d<-%s", c.Name, c.Line, c.Caller))
+	}
+	return out
+}
+
+func TestCalls(t *testing.T) {
+	cases := []struct {
+		path, src string
+		want      []string
+	}{
+		{"a.ts", "class S {\n  run(o) {\n    const c = validateCoupon(o);\n    this.repo.save(new Order<X>(c));\n  }\n}\nsetup();\n",
+			[]string{"validateCoupon:3<-S.run", "save:4<-S.run", "Order:4<-S.run", "setup:7<-"}},
+		{"a.go", "package p\n\nfunc (s *Srv) Run() {\n\ts.store.Save(x)\n\thelper()\n}\n", []string{"Save:4<-Srv.Run", "helper:5<-Srv.Run"}},
+		{"a.py", "def f():\n    g(1)\n    obj.method()\n", []string{"g:2<-f", "method:3<-f"}},
+		{"A.java", "class A {\n  void m() {\n    b.run();\n    new java.util.ArrayList<String>();\n  }\n}\n", []string{"run:3<-A.m", "ArrayList:4<-A.m"}},
+		{"a.rs", "fn f() {\n    g();\n    crate::util::h();\n}\n", []string{"g:2<-f", "h:3<-f"}},
+		{"a.cs", "class A {\n  void M() {\n    x.Run();\n    new B();\n  }\n}\n", []string{"Run:3<-A.M", "B:4<-A.M"}},
+	}
+	for _, c := range cases {
+		if got := calls(t, c.path, c.src); strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("%s: got %q want %q", c.path, got, c.want)
+		}
+	}
+}

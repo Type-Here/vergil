@@ -185,3 +185,23 @@ func extractJSON(text string) (json.RawMessage, error) {
 	}
 	return raw, nil
 }
+
+// Check makes the smallest possible request, to tell the user whether the
+// configured provider answers (CLI missing, key missing, server down...).
+func Check(ctx context.Context, p Provider) error {
+	raw, err := p.Generate(ctx, Request{
+		System: "You are a health check. Answer through the structured output only.",
+		Prompt: `Set "ok" to true.`,
+		Schema: json.RawMessage(`{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`),
+	})
+	if err != nil {
+		return err
+	}
+	var ans struct {
+		OK bool `json:"ok"`
+	}
+	if json.Unmarshal(raw, &ans) != nil || !ans.OK {
+		return fmt.Errorf("unexpected answer: %.200s", raw)
+	}
+	return nil
+}

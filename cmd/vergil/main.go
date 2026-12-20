@@ -61,7 +61,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		return (&rpc.Handler{Store: st}).Serve(os.Stdin, os.Stdout)
+		return (&rpc.Handler{Store: st, Version: version}).Serve(os.Stdin, os.Stdout)
 	case "hook":
 		if len(args) < 2 {
 			return fmt.Errorf("missing hook event\n%s", usage)

@@ -56,23 +56,80 @@ func UserFile() string {
 	return filepath.Join(dir, "vergil", "config.json")
 }
 
-// Load resolves the configuration for a project root.
-func Load(projectRoot string) (Config, error) {
-	c := defaults()
-	for _, path := range []string{UserFile(), filepath.Join(projectRoot, ".vergil", "config.json")} {
-		if path == "" {
-			continue
-		}
-		if err := merge(&c, path); err != nil {
-			return c, err
-		}
+// Sources of a setting, as shown to the user.
+const (
+	SourceDefault = "default"
+	SourceUser    = "user file"
+	SourceProject = "project file"
+	SourceEnv     = "environment" // the plugin's userConfig, the IDE settings
+)
+
+// Sources tells where each non-default setting came from, keyed by its
+// JSON path ("language", "detail.provider"...).
+type Sources map[string]string
+
+// Of returns the source of a key, SourceDefault when it was not set.
+func (s Sources) Of(key string) string {
+	if v, ok := s[key]; ok {
+		return v
 	}
-	applyEnv(&c, os.Getenv)
-	c.Detail = c.Detail.withDefaults()
-	return c, nil
+	return SourceDefault
 }
 
-func merge(c *Config, path string) error {
+// ProjectFile is the path of a project's configuration file.
+func ProjectFile(projectRoot string) string {
+	return filepath.Join(projectRoot, ".vergil", "config.json")
+}
+
+// Load resolves the configuration for a project root.
+func Load(projectRoot string) (Config, error) {
+	c, _, err := Explain(projectRoot)
+	return c, err
+}
+
+// Explain resolves the configuration and tells where each value came from.
+func Explain(projectRoot string) (Config, Sources, error) {
+	c := defaults()
+	src := Sources{}
+	for _, f := range []struct{ path, source string }{{UserFile(), SourceUser}, {ProjectFile(projectRoot), SourceProject}} {
+		if f.path == "" {
+			continue
+		}
+		if err := merge(&c, src, f.path, f.source); err != nil {
+			c.Detail = c.Detail.withDefaults()
+			return c, src, err
+		}
+	}
+	applyEnv(&c, src, os.Getenv)
+	c.Detail = c.Detail.withDefaults()
+	return c, src, nil
+}
+
+type field struct {
+	key string
+	dst func(*Config) *string
+	src func(*Config) string
+}
+
+var fields = []field{
+	{"language", func(c *Config) *string { return &c.Language }, func(c *Config) string { return c.Language }},
+	{"detail.provider", func(c *Config) *string { return &c.Detail.Provider }, func(c *Config) string { return c.Detail.Provider }},
+	{"detail.model", func(c *Config) *string { return &c.Detail.Model }, func(c *Config) string { return c.Detail.Model }},
+	{"detail.baseUrl", func(c *Config) *string { return &c.Detail.BaseURL }, func(c *Config) string { return c.Detail.BaseURL }},
+	{"detail.apiKeyEnv", func(c *Config) *string { return &c.Detail.APIKeyEnv }, func(c *Config) string { return c.Detail.APIKeyEnv }},
+	{"detail.command", func(c *Config) *string { return &c.Detail.Command }, func(c *Config) string { return c.Detail.Command }},
+}
+
+var envNames = map[string]string{
+	"language":         "VERGIL_LANGUAGE",
+	"detail.provider":  "VERGIL_DETAIL_PROVIDER",
+	"detail.model":     "VERGIL_DETAIL_MODEL",
+	"detail.baseUrl":   "VERGIL_DETAIL_BASE_URL",
+	"detail.apiKeyEnv": "VERGIL_DETAIL_API_KEY_ENV",
+	"detail.command":   "VERGIL_DETAIL_COMMAND",
+}
+
+func merge(c *Config, src Sources, path, source string) error {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -84,32 +141,31 @@ func merge(c *Config, path string) error {
 	if err := json.Unmarshal(b, &f); err != nil {
 		return errors.New(path + ": " + err.Error())
 	}
-	set(&c.Language, f.Language)
-	set(&c.Detail.Provider, f.Detail.Provider)
-	set(&c.Detail.Model, f.Detail.Model)
-	set(&c.Detail.BaseURL, f.Detail.BaseURL)
-	set(&c.Detail.APIKeyEnv, f.Detail.APIKeyEnv)
-	set(&c.Detail.Command, f.Detail.Command)
+	for _, fd := range fields {
+		if set(fd.dst(c), fd.src(&f)) {
+			src[fd.key] = source
+		}
+	}
 	return nil
 }
 
-func applyEnv(c *Config, getenv func(string) string) {
-	set(&c.Language, getenv("VERGIL_LANGUAGE"))
-	set(&c.Detail.Provider, getenv("VERGIL_DETAIL_PROVIDER"))
-	set(&c.Detail.Model, getenv("VERGIL_DETAIL_MODEL"))
-	set(&c.Detail.BaseURL, getenv("VERGIL_DETAIL_BASE_URL"))
-	set(&c.Detail.APIKeyEnv, getenv("VERGIL_DETAIL_API_KEY_ENV"))
-	set(&c.Detail.Command, getenv("VERGIL_DETAIL_COMMAND"))
+func applyEnv(c *Config, src Sources, getenv func(string) string) {
+	for _, fd := range fields {
+		if set(fd.dst(c), getenv(envNames[fd.key])) {
+			src[fd.key] = SourceEnv
+		}
+	}
 }
 
-// set overrides dst with a non-blank value. Unexpanded placeholders such as
-// "${user_config.language}" count as blank.
-func set(dst *string, v string) {
+// set overrides dst with a non-blank value and reports whether it did.
+// Unexpanded placeholders such as "${user_config.language}" count as blank.
+func set(dst *string, v string) bool {
 	v = strings.TrimSpace(v)
-	if v == "" || strings.HasPrefix(v, "${") {
-		return
+	if v == "" || strings.Contains(v, "${") {
+		return false
 	}
 	*dst = v
+	return true
 }
 
 func (d Detail) withDefaults() Detail {

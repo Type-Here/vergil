@@ -27,5 +27,11 @@
   "color.approved": "Approved explanations.",
   "color.stale": "Explanations whose code changed afterwards.",
   "color.stepBackground": "Lines of the current line-by-line step.",
-  "command.connect": "Connect an Agent"
+  "command.connect": "Connect an Agent",
+  "command.testDetail": "Test the Detail Model",
+  "command.explainSymbol": "Explain This Function",
+  "command.explainAt": "Explain Function at Location",
+  "command.previous": "Previous Explanation",
+  "command.stepNext": "Next Line-by-Line Step",
+  "command.stepPrevious": "Previous Line-by-Line Step"
 }

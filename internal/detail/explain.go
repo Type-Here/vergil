@@ -91,17 +91,7 @@ func (e *Explainer) Explain(ctx context.Context, id string) (model.Annotation, e
 	a.Summary = strings.TrimSpace(ans.Summary)
 	a.LineByLine = nil
 	if a.Kind != model.KindRemoved {
-		for _, n := range ans.Lines {
-			s, t := n.Start-first+1, n.End-first+1
-			if t < s {
-				s, t = t, s
-			}
-			if t < 1 || s > len(code) || strings.TrimSpace(n.Text) == "" {
-				continue // outside the block
-			}
-			s, t = max(s, 1), min(t, len(code))
-			a.LineByLine = append(a.LineByLine, model.LineNote{Lines: [2]int{s, t}, Text: strings.TrimSpace(n.Text)})
-		}
+		a.LineByLine = relativeNotes(ans, first, len(code))
 	}
 	a.Detail = &model.DetailInfo{GeneratedAt: e.Now().UTC(), Model: e.Provider.Name(), ContentHash: anchor.Hash(code)}
 	return a, e.Store.SaveAnnotation(a)

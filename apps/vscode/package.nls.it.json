@@ -27,5 +27,11 @@
   "color.approved": "Spiegazioni approvate.",
   "color.stale": "Spiegazioni il cui codice \u00e8 cambiato dopo.",
   "color.stepBackground": "Righe del passo corrente nella spiegazione riga per riga.",
-  "command.connect": "Collega un agente"
+  "command.connect": "Collega un agente",
+  "command.testDetail": "Prova il modello di dettaglio",
+  "command.explainSymbol": "Spiega questa funzione",
+  "command.explainAt": "Spiega la funzione in quella posizione",
+  "command.previous": "Spiegazione precedente",
+  "command.stepNext": "Passo successivo (riga per riga)",
+  "command.stepPrevious": "Passo precedente (riga per riga)"
 }

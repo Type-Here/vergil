@@ -282,3 +282,128 @@ details.group .items {
     background-position: -200% 0;
   }
 }
+
+/* setup */
+.layout {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 28px);
+}
+.layout .main {
+  flex: 1;
+}
+details.setup {
+  border-top: 1px solid var(--border);
+  margin-top: 16px;
+  padding-top: 10px;
+}
+details.setup summary {
+  cursor: pointer;
+  margin-bottom: 6px;
+}
+.label.sub {
+  margin: 10px 0 2px;
+  font-size: 10px;
+}
+.setup-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.setup-label {
+  flex: none;
+  width: 92px;
+  color: var(--muted);
+}
+.setup-row {
+  padding: 3px 0;
+}
+.setup-value {
+  flex: 1;
+  min-width: 0;
+}
+.setup-main {
+  overflow-wrap: anywhere;
+}
+.setup-row.ok .setup-main::before {
+  content: "\25cf  ";
+  color: var(--approved);
+}
+.setup-row.warn .setup-main::before {
+  content: "\25cf  ";
+  color: var(--warning);
+}
+.setup-row.off .setup-main::before {
+  content: "\25cb  ";
+  color: var(--muted);
+}
+button.small {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  flex: none;
+}
+.test {
+  font-size: 12px;
+  margin: 2px 0 0 100px;
+}
+.test.ok {
+  color: var(--approved);
+}
+.test.error {
+  color: var(--warning);
+  white-space: pre-wrap;
+}
+.test.running {
+  color: var(--muted);
+}
+.meta.dev {
+  margin: 2px 0 0 100px;
+}
+.setup-links {
+  margin-top: 10px;
+  font-size: 12px;
+}
+.empty button {
+  margin-top: 8px;
+}
+
+.summary {
+  font-size: 13px;
+  line-height: 20px;
+  margin: 0 0 10px;
+}
+
+.qa {
+  margin-top: 8px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+}
+.qa .q {
+  color: var(--muted);
+  font-style: italic;
+}
+.ask {
+  padding: 8px 0 4px;
+  border-top: 1px solid var(--border);
+}
+.ask-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+.ask-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--vscode-input-border, var(--border));
+  background: var(--vscode-input-background, transparent);
+  color: var(--vscode-input-foreground, inherit);
+  font: inherit;
+}
+.test.error {
+  margin-left: 0;
+}

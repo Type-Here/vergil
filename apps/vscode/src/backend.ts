@@ -2,7 +2,7 @@
 import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
-import type { Annotation, Prompt, Resolved, Status } from "./types";
+import type { Annotation, CodeDetail, DetailCheck, Prompt, QA, Range, Related, Resolved, SetupStatus, Status } from "./types";
 
 interface Pending {
   resolve: (v: unknown) => void;
@@ -120,6 +120,30 @@ export class Backend {
 
   list(): Promise<Annotation[]> {
     return this.request("annotations/list");
+  }
+
+  /** What each annotated block of a file calls and who calls it, by annotation id. */
+  related(file: string, text: string): Promise<Record<string, Related[]>> {
+    return this.request("annotations/related", { file, text });
+  }
+
+  /** Explains the function or type that contains a line (cached by content). */
+  explainSymbol(file: string, text: string, line: number, regenerate = false): Promise<CodeDetail> {
+    return this.request("symbols/explain", { file, text, line, regenerate });
+  }
+
+  /** Asks the detail model about some lines; with an annotation id the answer is stored in it. */
+  ask(p: { id?: string; file: string; text: string; block: Range; step: Range; symbol: string; question: string }): Promise<QA> {
+    return this.request("lines/ask", p);
+  }
+
+  setupStatus(): Promise<SetupStatus> {
+    return this.request("setup/status");
+  }
+
+  /** Makes a minimal request to the detail model (seconds). */
+  testDetail(): Promise<DetailCheck> {
+    return this.request("setup/testDetail");
   }
 
   prompts(): Promise<Prompt[]> {

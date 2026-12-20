@@ -26,9 +26,17 @@ func (d Decl) Qualified() string {
 	return d.Name
 }
 
+// Call is a function or method call (or a constructor: new Foo()).
+type Call struct {
+	Name   string // callee's last segment: "validateCoupon" in this.coupons.validateCoupon(x)
+	Line   int
+	Caller string // qualified name of the innermost enclosing declaration, "" at top level
+}
+
 // Outline is the result of parsing one file.
 type Outline struct {
 	Decls    []Decl // in source order; a parent comes before its children
+	Calls    []Call // in source order
 	HasError bool   // the parser had to recover from syntax errors
 }
 

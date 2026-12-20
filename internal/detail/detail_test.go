@@ -148,3 +148,60 @@ func TestNewProvider(t *testing.T) {
 		t.Fatal(p, err)
 	}
 }
+
+type counting struct {
+	fake
+	n int
+}
+
+func (c *counting) Generate(ctx context.Context, r Request) (json.RawMessage, error) {
+	c.n++
+	return c.fake.Generate(ctx, r)
+}
+
+func TestExplainCodeCachesByContent(t *testing.T) {
+	st, _ := setup(t) // its annotation has no language: falls back to English
+	f := &counting{fake: fake{answer: `{"summary":"Adds.","lines":[{"start":4,"end":5,"text":"Guard."}]}`}}
+	e := &Explainer{Store: st, Provider: f, Now: time.Now}
+	lines := strings.Split("// moved\n"+strings.TrimSuffix(src, "\n"), "\n")
+	r := model.Range{StartLine: 4, EndLine: 7}
+	d, err := e.ExplainCode(context.Background(), "a.js", lines, r, "add", false)
+	if err != nil || d.Cached || d.Summary != "Adds." || len(d.LineByLine) != 1 || d.LineByLine[0].Lines != [2]int{1, 2} {
+		t.Fatalf("%+v %v", d, err)
+	}
+	if !strings.Contains(f.got.System, "Write in English.") || !strings.Contains(f.got.Prompt, "> 4 | function add(a, b) {") || strings.Contains(f.got.Prompt, "Why") {
+		t.Fatalf("request: %s\n%s", f.got.System, f.got.Prompt)
+	}
+	// Same code moved elsewhere: served from the cache, at the new position.
+	moved := append([]string{"", ""}, lines...)
+	d, err = e.ExplainCode(context.Background(), "a.js", moved, model.Range{StartLine: 6, EndLine: 9}, "add", false)
+	if err != nil || !d.Cached || d.Range.StartLine != 6 || f.n != 1 {
+		t.Fatalf("cache: %+v %v n=%d", d, err, f.n)
+	}
+	if _, err := e.ExplainCode(context.Background(), "a.js", lines, r, "add", true); err != nil || f.n != 2 {
+		t.Fatalf("regenerate: %v n=%d", err, f.n)
+	}
+	if _, err := e.ExplainCode(context.Background(), "a.js", lines, model.Range{StartLine: 9, EndLine: 99}, "add", false); err == nil {
+		t.Fatal("range outside the file accepted")
+	}
+}
+
+func TestAsk(t *testing.T) {
+	st, _ := setup(t)
+	f := &fake{answer: `{"answer":"It stops at the first negative."}`}
+	e := &Explainer{Store: st, Provider: f, Language: "Italian", Now: time.Now}
+	lines := strings.Split(strings.TrimSuffix(src, "\n"), "\n")
+	got, err := e.Ask(context.Background(), Question{File: "a.js", Lines: lines, Block: model.Range{StartLine: 3, EndLine: 6},
+		Step: model.Range{StartLine: 4, EndLine: 4}, Symbol: "add", Context: "Reject negatives early", Question: "perch\u00e9 throw?"})
+	if err != nil || got != "It stops at the first negative." {
+		t.Fatalf("%q %v", got, err)
+	}
+	for _, want := range []string{"> 4 |   if (a < 0)", "  5 |   return a + b;", "Reject negatives early", "perch\u00e9 throw?"} {
+		if !strings.Contains(f.got.Prompt, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, f.got.Prompt)
+		}
+	}
+	if _, err := e.Ask(context.Background(), Question{Lines: lines, Block: model.Range{StartLine: 3, EndLine: 6}, Question: " "}); err == nil {
+		t.Fatal("empty question accepted")
+	}
+}

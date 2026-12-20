@@ -85,6 +85,13 @@ make vscode           # builds the extension
    ```
 3. Ask for a change, e.g. "Add coupon discounts to checkout". Explanations appear next to each changed block. The Vergil sidebar lists the changes of each request with their state; *Line by line* walks through a block step by step while the editor highlights each step. Approve each explanation once you have read it. The interface follows the VS Code display language (English and Italian).
 
+More ways to read the code:
+- **Go to:** each explanation links the symbols its block calls and the places that call it, computed by the backend from a tree-sitter index of the project.
+- **Explain This Function** (editor context menu, or the sparkle next to a linked symbol): a line-by-line walkthrough of any function, also unchanged ones, cached by content.
+- **Question about this line:** in the line-by-line mode, ask about the current step; the answer is kept with the explanation.
+- **Setup** (bottom of the Vergil sidebar): which agents are connected, the effective language and detail model with where they are set, and a test of the detail model.
+- **Keyboard:** `Ctrl+Alt+V` (`Cmd+Alt+V` on macOS), then `N`/`P` next/previous explanation, `A` approve, `L` line by line, `E` explain the function at the cursor, `Down`/`Up` next/previous step.
+
 ## Configuration
 
 **Language.** Claude writes the "why" in the language you write to it in. To pick one explicitly, set the plugin option with `/config` in Claude Code (Vergil: *Explanation language*), or `language` in the configuration file.

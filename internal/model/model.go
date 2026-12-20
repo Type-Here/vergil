@@ -65,6 +65,16 @@ type LineNote struct {
 	Text  string `json:"text"`
 }
 
+// QA is a question the user asked about some lines of a block, with the
+// detail model's answer. Lines are relative to the block, like LineNote.
+type QA struct {
+	Lines    [2]int    `json:"lines"`
+	Question string    `json:"question"`
+	Answer   string    `json:"answer"`
+	Model    string    `json:"model"`
+	At       time.Time `json:"at"`
+}
+
 // DetailInfo records how the on-demand detail was generated.
 type DetailInfo struct {
 	GeneratedAt time.Time `json:"generatedAt"`
@@ -98,6 +108,7 @@ type Annotation struct {
 	Language   string      `json:"language,omitempty"` // language the why was requested in
 	LineByLine []LineNote  `json:"lineByLine"`
 	Detail     *DetailInfo `json:"detail,omitempty"`
+	QA         []QA        `json:"qa,omitempty"` // questions asked in the line-by-line mode
 	Quiz       *Quiz       `json:"quiz"`
 	Status     Status      `json:"status"`
 }

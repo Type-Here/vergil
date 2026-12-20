@@ -13,8 +13,10 @@ import {
   lineSteps,
   nextAnnotation,
   parseVersion,
+  previousAnnotation,
   positionInSession,
   settingsEnv,
+  setupView,
   sidebarGroups,
   sidebarStrings,
   type LinesView,
@@ -25,10 +27,10 @@ import {
   withVergilIgnored,
 } from "./logic";
 import { Sidebar } from "./sidebar";
-import type { Annotation, Prompt, Resolved, Status } from "./types";
+import type { Annotation, CodeDetail, DetailCheck, Prompt, Related, Resolved, SetupStatus, Status } from "./types";
 
 const t = vscode.l10n.t;
-const ENABLED_COMMANDS = ["vergil.approve", "vergil.unapprove", "vergil.next", "vergil.goToSymbol", "vergil.detail", "vergil.lines"];
+const ENABLED_COMMANDS = ["vergil.approve", "vergil.unapprove", "vergil.next", "vergil.goToSymbol", "vergil.detail", "vergil.lines", "vergil.explainAt"];
 
 function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): (...a: A) => void {
   let timer: NodeJS.Timeout | undefined;
@@ -48,10 +50,22 @@ function message(err: unknown): string {
 
 /** Line-by-line mode of the sidebar. */
 interface LinesMode {
-  id: string;
+  id: string; // annotation id, or "code:<file>:<line>"
   index: number;
   loading: boolean;
   error?: string;
+  code?: CodeDetail; // the explained function, for code ids
+  asking?: boolean;
+  askError?: string;
+}
+
+function codeId(file: string, line: number): string {
+  return `code:${file}:${line}`;
+}
+
+function parseCodeId(id: string): { file: string; line: number } | undefined {
+  const m = /^code:(.*):(\d+)$/.exec(id);
+  return m ? { file: m[1]!, line: Number(m[2]) } : undefined;
 }
 
 class Vergil implements vscode.CodeLensProvider {
@@ -61,8 +75,12 @@ class Vergil implements vscode.CodeLensProvider {
   /** Resolved positions per project-relative file. */
   private resolved = new Map<string, Map<string, Resolved>>();
   private threads = new Map<string, vscode.CommentThread>();
+  /** Go to links computed by the backend, by annotation id. */
+  private related = new Map<string, Related[]>();
   private currentId: string | undefined;
   private lines: LinesMode | undefined;
+  private setup: SetupStatus | undefined;
+  private detailTest: DetailCheck | "running" | undefined;
   readonly sidebar: Sidebar;
 
   private readonly lensesChanged = new vscode.EventEmitter<void>();
@@ -101,6 +119,7 @@ class Vergil implements vscode.CodeLensProvider {
     private readonly backend: Backend,
     private readonly extensionUri: vscode.Uri,
     private readonly log: vscode.OutputChannel,
+    private readonly binary: string,
   ) {
     this.status.command = "vergil.next";
     this.sidebar = new Sidebar(extensionUri, (m) => void this.onSidebar(m));
@@ -143,7 +162,25 @@ class Vergil implements vscode.CodeLensProvider {
     const docs = new Set(vscode.window.visibleTextEditors.map((e) => e.document));
     for (const doc of vscode.workspace.textDocuments) docs.add(doc);
     await Promise.all([...docs].map((d) => this.resolveDocument(d)));
+    await this.refreshSetup();
+  }
+
+  /** Reads setup/status again (agents connected, effective settings). */
+  async refreshSetup(): Promise<void> {
+    try {
+      this.setup = await this.backend.setupStatus();
+    } catch (e) {
+      this.log.appendLine(`setup status failed: ${message(e)}`);
+    }
     this.updateViews();
+  }
+
+  /** Development layout: the plugin comes from plugin/ next to the binary. */
+  private devPlugin(): string | undefined {
+    const parts = this.binary.split(/[\\/]/);
+    const i = parts.lastIndexOf("build");
+    if (i < 1 || parts[i - 1] !== "plugin") return undefined;
+    return t("Development build: start Claude Code with claude --plugin-dir {0}", parts.slice(0, i).join(path.sep));
   }
 
   async resolveDocument(doc: vscode.TextDocument): Promise<void> {
@@ -163,6 +200,19 @@ class Vergil implements vscode.CodeLensProvider {
     }
     this.render(rel, doc);
     if (this.lines && this.annotations.get(this.lines.id)?.anchor.file === rel) this.updateViews();
+    void this.loadRelated(rel, doc);
+  }
+
+  /** Asks the backend for the Go to links of a file's blocks (indexes the project the first time). */
+  private async loadRelated(rel: string, doc: vscode.TextDocument): Promise<void> {
+    try {
+      const byId = await this.backend.related(rel, doc.getText());
+      for (const a of this.annotations.values()) if (a.anchor.file === rel) this.related.delete(a.id);
+      for (const [id, list] of Object.entries(byId)) this.related.set(id, list);
+      this.render(rel, doc);
+    } catch (e) {
+      this.log.appendLine(`related ${rel} failed: ${message(e)}`);
+    }
   }
 
   private resolvedOf(a: Annotation): Resolved | undefined {
@@ -204,6 +254,7 @@ class Vergil implements vscode.CodeLensProvider {
         range: r.range,
         position: positionInSession(this.sessions, a.id),
         detailStale: r.detailStale,
+        related: this.related.get(a.id),
         t,
       }),
       true,
@@ -233,6 +284,7 @@ class Vergil implements vscode.CodeLensProvider {
   }
 
   private updateViews(): void {
+    void vscode.commands.executeCommand("setContext", "vergil.linesMode", !!this.lines);
     this.updateStatus();
     this.sidebar.update(this.sidebarState());
     this.highlightStep();
@@ -241,6 +293,7 @@ class Vergil implements vscode.CodeLensProvider {
   private sidebarState(): SidebarState {
     const groups = sidebarGroups(this.sessions, (a) => this.resolvedOf(a), this.currentId, t);
     const state: SidebarState = { mode: "list", current: groups[0], earlier: groups.slice(1), strings: sidebarStrings(t) };
+    if (this.setup) state.setup = setupView(this.setup, t, { test: this.detailTest, devPlugin: this.devPlugin() });
     const v = this.linesView();
     if (v) {
       state.mode = "lines";
@@ -251,19 +304,47 @@ class Vergil implements vscode.CodeLensProvider {
 
   private linesView(): LinesView | undefined {
     const m = this.lines;
-    const a = m && this.annotations.get(m.id);
-    if (!m || !a) return undefined;
+    if (!m) return undefined;
+    const at = parseCodeId(m.id);
+    if (at) {
+      const d = m.code;
+      const steps = d ? lineSteps(d, d.range.startLine) : [];
+      return {
+        id: m.id,
+        symbol: d?.symbol || at.file,
+        summary: d?.summary,
+        steps,
+        index: Math.min(m.index, Math.max(steps.length - 1, 0)),
+        loading: m.loading,
+        error: m.error,
+        stale: false,
+        asking: m.asking,
+        askError: m.askError,
+      };
+    }
+    const a = this.annotations.get(m.id);
+    if (!a) return undefined;
     const r = this.resolvedOf(a);
     const steps = lineSteps(a, (r?.range ?? a.anchor.range).startLine);
     return {
       id: a.id,
       symbol: a.anchor.symbol || a.anchor.file,
+      summary: a.summary,
       steps,
       index: Math.min(m.index, Math.max(steps.length - 1, 0)),
       loading: m.loading,
       error: m.error,
       stale: !!r?.detailStale,
+      asking: m.asking,
+      askError: m.askError,
     };
+  }
+
+  /** File of the code shown in line-by-line mode. */
+  private linesFile(): string | undefined {
+    const m = this.lines;
+    if (!m) return undefined;
+    return parseCodeId(m.id)?.file ?? this.annotations.get(m.id)?.anchor.file;
   }
 
   private updateStatus(): void {
@@ -322,17 +403,59 @@ class Vergil implements vscode.CodeLensProvider {
         return this.openLines(m.id, true);
       case "step":
         return this.step(m.index);
+      case "ask":
+        return this.ask(m.question);
       case "list":
         this.lines = undefined;
         this.updateViews();
         return;
       case "connect":
-        return connectAgent(this.root, this.log);
+        await connectAgent(this.root, this.log, m.agent);
+        return this.refreshSetup();
+      case "allowCodex":
+        await allowCodexAnnotate(this.log);
+        return this.refreshSetup();
+      case "testDetail":
+        return this.testDetail();
+      case "openSettings":
+        void vscode.commands.executeCommand("workbench.action.openSettings", "vergil");
+        return;
+      case "openConfig":
+        return this.openConfig(m.scope);
     }
+  }
+
+  /** Settings changed: the last test result no longer applies. */
+  resetDetailTest(): void {
+    this.detailTest = undefined;
+  }
+
+  async testDetail(): Promise<void> {
+    this.detailTest = "running";
+    this.updateViews();
+    try {
+      this.detailTest = await this.backend.testDetail();
+    } catch (e) {
+      this.detailTest = { ok: false, millis: 0, error: message(e) };
+    }
+    this.updateViews();
+  }
+
+  /** Opens a Vergil configuration file, creating it from a template when missing. */
+  private async openConfig(scope: "user" | "project"): Promise<void> {
+    const file = scope === "user" ? this.setup?.userFile : this.setup?.projectFile;
+    if (!file) return;
+    if (!fs.existsSync(file)) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ language: "", detail: { provider: "claude", model: "haiku" } }, null, 2) + "\n");
+    }
+    await vscode.window.showTextDocument(vscode.Uri.file(file));
   }
 
   /** Opens the line-by-line mode, generating the detail first when needed. */
   async openLines(id: string, regenerate = false): Promise<void> {
+    const at = parseCodeId(id);
+    if (at) return this.explainCode(at.file, at.line, regenerate);
     const a = this.annotations.get(id);
     if (!a) return;
     await this.reveal(id);
@@ -355,6 +478,67 @@ class Vergil implements vscode.CodeLensProvider {
     this.updateViews();
   }
 
+  /** Explains the function or type at file:line in the line-by-line mode. */
+  async explainCode(file: string, line: number, regenerate = false): Promise<void> {
+    const uri = this.absUri(file);
+    if (!fs.existsSync(uri.fsPath)) return;
+    const doc = await vscode.workspace.openTextDocument(uri);
+    const id = codeId(file, line);
+    this.lines = { id, index: 0, loading: true };
+    this.sidebar.show();
+    this.updateViews();
+    try {
+      const d = await this.backend.explainSymbol(file, doc.getText(), line, regenerate);
+      if (this.lines?.id === id) this.lines = { id, index: 0, loading: false, code: d };
+      const editor = await vscode.window.showTextDocument(doc, { preview: true, preserveFocus: true });
+      const r = toVsRange(d.range);
+      editor.revealRange(r, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    } catch (err) {
+      this.log.appendLine(`explain ${file}:${line}: ${message(err)}`);
+      if (this.lines?.id === id) this.lines = { id, index: 0, loading: false, error: message(err) };
+    }
+    this.updateViews();
+  }
+
+  /** "Explain this function": the declaration under the cursor. */
+  async explainAtCursor(): Promise<void> {
+    const editor = vscode.window.activeTextEditor;
+    const rel = editor && this.relPath(editor.document.uri);
+    if (!editor || !rel) {
+      void vscode.window.showInformationMessage(t("Vergil: place the cursor inside a function of this project."));
+      return;
+    }
+    await this.explainCode(rel, editor.selection.active.line + 1);
+  }
+
+  /** Asks the detail model about the current step's lines. */
+  private async ask(question: string): Promise<void> {
+    const m = this.lines;
+    const v = this.linesView();
+    const file = this.linesFile();
+    const st = v?.steps[v.index];
+    if (!m || !v || !file || !st) return;
+    const doc = vscode.workspace.textDocuments.find((d) => this.relPath(d.uri) === file) ?? (await vscode.workspace.openTextDocument(this.absUri(file)));
+    const a = this.annotations.get(m.id);
+    const block = m.code?.range ?? (a ? (this.resolvedOf(a)?.range ?? a.anchor.range) : undefined);
+    if (!block) return;
+    m.asking = true;
+    m.askError = undefined;
+    this.updateViews();
+    try {
+      const qa = await this.backend.ask({
+        id: a?.id, file, text: doc.getText(), block, step: { startLine: st.range[0], endLine: st.range[1] },
+        symbol: v.symbol, question,
+      });
+      if (a) a.qa = [...(a.qa ?? []), qa];
+      else if (m.code) m.code.qa = [...(m.code.qa ?? []), qa];
+    } catch (err) {
+      m.askError = message(err);
+    }
+    m.asking = false;
+    this.updateViews();
+  }
+
   private step(index: number): void {
     const v = this.linesView();
     if (!this.lines || !v || v.steps.length === 0) return;
@@ -365,10 +549,10 @@ class Vergil implements vscode.CodeLensProvider {
   /** Highlights the lines of the current step in the editor and scrolls to them. */
   private highlightStep(): void {
     const v = this.linesView();
-    const a = v && this.annotations.get(v.id);
+    const file = this.linesFile();
     const st = v?.steps[v.index];
     for (const editor of vscode.window.visibleTextEditors) {
-      if (!a || !v || v.loading || !st || this.relPath(editor.document.uri) !== a.anchor.file) {
+      if (!file || !v || v.loading || !st || this.relPath(editor.document.uri) !== file) {
         editor.setDecorations(this.stepDeco, []);
         continue;
       }
@@ -500,6 +684,19 @@ class Vergil implements vscode.CodeLensProvider {
     await this.reveal(a.id);
   }
 
+  async previous(): Promise<void> {
+    const a = previousAnnotation(this.sessions, this.currentId);
+    if (!a) return;
+    this.lines = undefined;
+    await this.reveal(a.id);
+  }
+
+  /** Next or previous step of the line-by-line mode. */
+  moveStep(delta: number): void {
+    const v = this.linesView();
+    if (v) this.step(v.index + delta);
+  }
+
   async goToSymbol(symbol: string, file: string, line: number): Promise<void> {
     const name = symbol.split(/[.:#]/).pop()?.replace(/\(\)$/, "") ?? symbol;
     if (file) {
@@ -559,14 +756,14 @@ function ignoreVergil(root: string): string {
  * Connects an agent to this project: installs the Vergil plugin from the
  * marketplace in a visible terminal and keeps .vergil/ out of git.
  */
-async function connectAgent(root: string, log: vscode.OutputChannel): Promise<void> {
-  const pick = await vscode.window.showQuickPick(
-    [
-      { label: "Claude Code", description: t("installs the Vergil plugin"), id: "claude" as const },
-      { label: "Codex CLI", description: t("installs the Vergil plugin"), id: "codex" as const },
-    ],
-    { title: t("Vergil: Connect an agent"), placeHolder: t("Which agent writes the code in this project?") },
-  );
+async function connectAgent(root: string, log: vscode.OutputChannel, preset?: "claude" | "codex"): Promise<void> {
+  const choices = [
+    { label: "Claude Code", description: t("installs the Vergil plugin"), id: "claude" as const },
+    { label: "Codex CLI", description: t("installs the Vergil plugin"), id: "codex" as const },
+  ];
+  const pick =
+    choices.find((c) => c.id === preset) ??
+    (await vscode.window.showQuickPick(choices, { title: t("Vergil: Connect an agent"), placeHolder: t("Which agent writes the code in this project?") }));
   if (!pick) return;
   const cli = pick.id;
   const version = await cliVersion(cli);
@@ -589,26 +786,31 @@ async function connectAgent(root: string, log: vscode.OutputChannel): Promise<vo
     );
     return;
   }
-  // Codex asks before every MCP tool call unless the tool is allowed in its config.
-  const config = path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "config.toml");
-  const current = fs.existsSync(config) ? fs.readFileSync(config, "utf8") : undefined;
-  const next = withCodexApproval(current);
-  if (next !== undefined) {
-    const allow = t("Allow");
-    const choice = await vscode.window.showInformationMessage(
-      t("Let Codex record explanations without asking each time? Vergil will add a setting for its annotate tool to {0}.", config),
-      { modal: true, detail: t("annotate only writes explanations under .vergil/ in your project.") },
-      allow,
-    );
-    if (choice === allow) {
-      fs.mkdirSync(path.dirname(config), { recursive: true });
-      fs.writeFileSync(config, next);
-      log.appendLine(`connect: allowed annotate in ${config}`);
-    }
-  }
+  await allowCodexAnnotate(log);
   void vscode.window.showInformationMessage(
     t("Vergil: when the install finishes, start Codex in this folder and trust the Vergil hooks when Codex asks: without them changes are not recorded.") + ignored,
   );
+}
+
+/**
+ * Codex asks before every MCP tool call unless the tool is allowed in its
+ * config: offers to allow annotate in ~/.codex/config.toml.
+ */
+async function allowCodexAnnotate(log: vscode.OutputChannel): Promise<void> {
+  const config = path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "config.toml");
+  const current = fs.existsSync(config) ? fs.readFileSync(config, "utf8") : undefined;
+  const next = withCodexApproval(current);
+  if (next === undefined) return;
+  const allow = t("Allow");
+  const choice = await vscode.window.showInformationMessage(
+    t("Let Codex record explanations without asking each time? Vergil will add a setting for its annotate tool to {0}.", config),
+    { modal: true, detail: t("annotate only writes explanations under .vergil/ in your project.") },
+    allow,
+  );
+  if (choice !== allow) return;
+  fs.mkdirSync(path.dirname(config), { recursive: true });
+  fs.writeFileSync(config, next);
+  log.appendLine(`connect: allowed annotate in ${config}`);
 }
 
 /** Commands get an annotation id from links, lenses and the sidebar. */
@@ -643,7 +845,7 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     () => settingsEnv((key) => vscode.workspace.getConfiguration("vergil").get<string>(key)),
   );
-  const vergil = new Vergil(root, backend, context.extensionUri, log);
+  const vergil = new Vergil(root, backend, context.extensionUri, log, binary);
 
   const refresh = debounce(() => void vergil.refreshAll(), 150);
   const pendingDocs = new Map<string, NodeJS.Timeout>();
@@ -672,17 +874,31 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("vergil.approve", (arg?: unknown) => vergil.approve(arg)),
     vscode.commands.registerCommand("vergil.unapprove", (arg?: unknown) => vergil.unapprove(arg)),
     vscode.commands.registerCommand("vergil.next", (arg?: unknown) => vergil.next(arg)),
+    vscode.commands.registerCommand("vergil.previous", () => vergil.previous()),
+    vscode.commands.registerCommand("vergil.stepNext", () => vergil.moveStep(1)),
+    vscode.commands.registerCommand("vergil.stepPrevious", () => vergil.moveStep(-1)),
     vscode.commands.registerCommand("vergil.lines", (arg?: unknown) => vergil.lineByLine(arg)),
     vscode.commands.registerCommand("vergil.detail", (arg?: unknown) => vergil.detail(arg)),
+    vscode.commands.registerCommand("vergil.explainSymbol", () => vergil.explainAtCursor()),
+    vscode.commands.registerCommand("vergil.explainAt", (file: string, line: number) => vergil.explainCode(file, line)),
     vscode.commands.registerCommand("vergil.goToSymbol", (s: string, f: string, l: number) => vergil.goToSymbol(s, f, l)),
-    vscode.commands.registerCommand("vergil.connect", () => connectAgent(root, log)),
+    vscode.commands.registerCommand("vergil.connect", async () => {
+      await connectAgent(root, log);
+      await vergil.refreshSetup();
+    }),
+    vscode.commands.registerCommand("vergil.testDetail", () => vergil.testDetail()),
+    vscode.window.onDidChangeWindowState((w) => w.focused && void vergil.refreshSetup()),
     vscode.commands.registerCommand("vergil.refresh", () => vergil.refreshAll()),
     vscode.commands.registerCommand("vergil.restartBackend", () => {
       backend.restart();
       return vergil.refreshAll();
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration("vergil.language") || e.affectsConfiguration("vergil.detail")) backend.restart();
+      if (e.affectsConfiguration("vergil.language") || e.affectsConfiguration("vergil.detail")) {
+        backend.restart();
+        vergil.resetDetailTest();
+        void vergil.refreshSetup();
+      }
     }),
     { dispose: () => pendingDocs.forEach((timer) => clearTimeout(timer)) },
   );

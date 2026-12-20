@@ -107,3 +107,55 @@ func TestDetailRunsAsync(t *testing.T) {
 		t.Fatalf("approval lost or notes wrong: %+v", got)
 	}
 }
+
+func TestSetupMethods(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	st, _ := store.New(root)
+	in := `{"jsonrpc":"2.0","id":1,"method":"setup/status"}` + "\n" + `{"jsonrpc":"2.0","id":2,"method":"setup/testDetail"}` + "\n"
+	var out bytes.Buffer
+	h := &Handler{Store: st, Version: "9.9.9", NewProvider: func(config.Detail) (detail.Provider, error) { return okProvider{}, nil }}
+	if err := h.Serve(strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{`"version":"9.9.9"`, `"detailProvider":{"value":"claude","source":"default"}`, `"name":"Claude Code"`, `"ok":true`, `"model":"fake:ok"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %s:\n%s", want, got)
+		}
+	}
+}
+
+type okProvider struct{}
+
+func (okProvider) Name() string { return "fake:ok" }
+func (okProvider) Generate(context.Context, detail.Request) (json.RawMessage, error) {
+	return json.RawMessage(`{"ok":true}`), nil
+}
+
+type answerProvider struct{}
+
+func (answerProvider) Name() string { return "fake:a" }
+func (answerProvider) Generate(context.Context, detail.Request) (json.RawMessage, error) {
+	return json.RawMessage(`{"answer":"Because."}`), nil
+}
+
+func TestAskStoresInAnnotation(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	st, _ := store.New(root)
+	st.SaveAnnotation(model.Annotation{ID: "ann_1", Kind: model.KindAdded, Status: model.StatusApproved, Why: "w",
+		Anchor: model.Anchor{File: "a.ts", Range: model.Range{StartLine: 2, EndLine: 4}}})
+	req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "lines/ask", "params": map[string]any{
+		"id": "ann_1", "file": "a.ts", "text": "x\nfunction f() {\n  g();\n}\n", "block": map[string]int{"startLine": 2, "endLine": 4},
+		"step": map[string]int{"startLine": 3, "endLine": 3}, "symbol": "f", "question": "why g?"}})
+	var out bytes.Buffer
+	h := &Handler{Store: st, NewProvider: func(config.Detail) (detail.Provider, error) { return answerProvider{}, nil }}
+	if err := h.Serve(bytes.NewReader(append(req, '\n')), &out); err != nil || !strings.Contains(out.String(), `"answer":"Because."`) {
+		t.Fatalf("%v %s", err, out.String())
+	}
+	a, _ := st.Annotation("ann_1")
+	if len(a.QA) != 1 || a.QA[0].Lines != [2]int{2, 2} || a.QA[0].Question != "why g?" || a.Status != model.StatusApproved {
+		t.Fatalf("stored: %+v", a)
+	}
+}

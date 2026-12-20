@@ -38,3 +38,25 @@ func TestLoadPrecedence(t *testing.T) {
 		t.Fatal("broken project file must be reported")
 	}
 }
+
+func TestExplainSources(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("HOME", home)
+	root := t.TempDir()
+	os.MkdirAll(filepath.Dir(UserFile()), 0o755)
+	os.WriteFile(UserFile(), []byte(`{"language":"Italian","detail":{"model":"sonnet"}}`), 0o644)
+	os.MkdirAll(filepath.Dir(ProjectFile(root)), 0o755)
+	os.WriteFile(ProjectFile(root), []byte(`{"detail":{"model":"opus"}}`), 0o644)
+	t.Setenv("VERGIL_DETAIL_PROVIDER", "claude")
+	c, src, err := Explain(root)
+	if err != nil || c.Detail.Model != "opus" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	want := map[string]string{"language": SourceUser, "detail.model": SourceProject, "detail.provider": SourceEnv, "detail.command": SourceDefault}
+	for k, v := range want {
+		if src.Of(k) != v {
+			t.Errorf("%s: got %s want %s", k, src.Of(k), v)
+		}
+	}
+}

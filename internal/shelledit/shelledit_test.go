@@ -64,7 +64,7 @@ func TestBeforeAfter(t *testing.T) {
 	git(t, root, "add", "-A")
 	git(t, root, "commit", "-qm", "init")
 	write(t, root, "dirty.js", "a\nb\nc\n") // changed before the command (e.g. by apply_patch)
-	write(t, root, "same.js", "y\n")       // changed before, untouched by the command
+	write(t, root, "same.js", "y\n")        // changed before, untouched by the command
 	s, _ := store.New(root)
 
 	now := time.Now()

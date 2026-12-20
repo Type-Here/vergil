@@ -1,7 +1,7 @@
 // UI-independent logic, unit-tested with `bun test`. Every user-visible
 // string goes through a `T` function: vscode.l10n.t in the extension, `fmt`
 // (English, no translation) in tests.
-import type { Annotation, AnchorState, Kind, Prompt, Resolved } from "./types";
+import type { Annotation, AnchorState, DetailCheck, Kind, Prompt, QA, Related, Resolved, SetupSetting, SetupStatus } from "./types";
 
 /** Translates a message and fills {0}, {1}... placeholders. */
 export type T = (message: string, ...args: Array<string | number | boolean>) => string;
@@ -60,6 +60,15 @@ export function nextAnnotation(sessions: Session[], currentId?: string): Annotat
   return undefined;
 }
 
+/** The annotation before `currentId` in its group (wrapping), whatever its status. */
+export function previousAnnotation(sessions: Session[], currentId?: string): Annotation | undefined {
+  const session = (currentId && sessions.find((s) => s.annotations.some((a) => a.id === currentId))) || sessions[0];
+  const list = session?.annotations ?? [];
+  if (list.length === 0) return undefined;
+  const i = currentId ? list.findIndex((a) => a.id === currentId) : 0;
+  return list[(i - 1 + list.length) % list.length];
+}
+
 export function positionInSession(sessions: Session[], id: string): { index: number; total: number } | undefined {
   for (const s of sessions) {
     const i = s.annotations.findIndex((a) => a.id === id);
@@ -104,6 +113,8 @@ export function explanationMarkdown(
     range: { startLine: number; endLine: number };
     position?: { index: number; total: number };
     detailStale?: boolean;
+    /** Computed by the backend; replaces the stored ones. */
+    related?: Related[];
     t?: T;
   },
 ): string {
@@ -122,10 +133,14 @@ export function explanationMarkdown(
     }
   }
   if (a.why) parts.push(`${label(t("Why"))} &nbsp; ${escapeMd(a.why)}`);
-  if (a.related?.length) {
-    const links = a.related.map((r) => {
-      const loc = r.file ? ` ${escapeMd(r.file)}${r.line ? `:${r.line}` : ""}` : "";
-      return `[${escapeMd(r.relation)} ${code(r.symbol)}${loc}](${commandUri("vergil.goToSymbol", r.symbol, r.file ?? "", r.line ?? 0)})`;
+  const related = opts.related ?? a.related;
+  if (related?.length) {
+    const relation = (r: string) => ({ calls: t("calls"), "called-by": t("called by"), uses: t("uses") })[r] ?? r;
+    const links = related.map((r) => {
+      const loc = r.file ? ` ${escapeMd(r.file.split("/").pop() ?? r.file)}${r.line ? `:${r.line}` : ""}` : "";
+      const go = `[${escapeMd(relation(r.relation))} ${code(r.symbol)}${loc}](${commandUri("vergil.goToSymbol", r.symbol, r.file ?? "", r.line ?? 0)})`;
+      const explain = r.file && r.line ? ` [$(sparkle)](${commandUri("vergil.explainAt", r.file, r.line)} "${t("Explain")}")` : "";
+      return go + explain;
     });
     parts.push(`${label(t("Related"))} &nbsp; ${links.join(" \u00b7 ")}`);
   }
@@ -185,16 +200,20 @@ export interface LineStep {
   label: string; // ":44" or ":48-50"
   text: string;
   range: [number, number]; // file lines, now
+  qa: { question: string; answer: string }[];
 }
 
 export interface LinesView {
-  id: string;
+  id: string; // annotation id, or "code:<file>:<line>" for any function
   symbol: string;
+  summary?: string;
   steps: LineStep[];
   index: number;
   loading: boolean;
   error?: string;
   stale: boolean;
+  asking?: boolean;
+  askError?: string;
 }
 
 /** Messages from the sidebar webview to the extension. */
@@ -204,11 +223,34 @@ export type WebviewMessage =
   | { type: "approve"; id: string }
   | { type: "lines"; id: string }
   | { type: "step"; index: number }
+  | { type: "ask"; question: string }
   | { type: "list" }
   | { type: "regenerate"; id: string }
-  | { type: "connect" };
+  | { type: "connect"; agent?: "claude" | "codex" }
+  | { type: "allowCodex" }
+  | { type: "testDetail" }
+  | { type: "openSettings" }
+  | { type: "openConfig"; scope: "user" | "project" };
+
+export interface SetupRow {
+  label: string;
+  value: string;
+  note?: string; // source, version...
+  state?: "ok" | "warn" | "off";
+  action?: { label: string; message: WebviewMessage };
+}
+
+export interface SetupView {
+  open: boolean; // expanded: something needs attention
+  agents: SetupRow[];
+  settings: SetupRow[];
+  test?: { state: "running" | "ok" | "error"; text: string };
+  error?: string;
+  devPlugin?: string; // development: the plugin is loaded with --plugin-dir
+}
 
 export interface SidebarState {
+  setup?: SetupView;
   mode: "list" | "lines";
   current?: SidebarGroup;
   earlier: SidebarGroup[];
@@ -253,12 +295,16 @@ export function sidebarGroups(
   });
 }
 
-/** The line-by-line steps of an annotation, at the block's current lines. */
-export function lineSteps(a: Annotation, blockStart: number): LineStep[] {
+/**
+ * The line-by-line steps of an annotation (or of any explained code), at the
+ * block's current lines, each with the questions asked about its lines.
+ */
+export function lineSteps(a: { lineByLine?: Annotation["lineByLine"]; qa?: QA[] }, blockStart: number): LineStep[] {
   return (a.lineByLine ?? []).map(({ lines: [s, e], text }) => {
     const from = blockStart + s - 1;
     const to = blockStart + e - 1;
-    return { label: from === to ? `:${from}` : `:${from}-${to}`, text, range: [from, to] };
+    const qa = (a.qa ?? []).filter((q) => q.lines[0] <= e && s <= q.lines[1]).map((q) => ({ question: q.question, answer: q.answer }));
+    return { label: from === to ? `:${from}` : `:${from}-${to}`, text, range: [from, to], qa };
   });
 }
 
@@ -280,6 +326,16 @@ export function sidebarStrings(t: T): Record<string, string> {
     approve: t("Approve"),
     noSteps: t("The detail model gave no line notes for this block."),
     connect: t("Connect an agent"),
+    askLabel: t("Question about this line"),
+    askPlaceholder: t("e.g. why Math.min and not an if?"),
+    ask: t("Ask"),
+    asking: t("Thinking..."),
+    setup: t("Setup"),
+    agents: t("Agents"),
+    settings: t("Settings"),
+    openSettings: t("Open settings"),
+    userFile: t("User config file"),
+    projectFile: t("Project config file"),
   };
 }
 
@@ -340,4 +396,61 @@ export function withCodexApproval(content: string | undefined): string | undefin
   if (base.includes(CODEX_APPROVAL_TABLE)) return undefined;
   const sep = base === "" ? "" : base.endsWith("\n\n") ? "" : base.endsWith("\n") ? "\n" : "\n\n";
   return `${base}${sep}# Vergil: record explanations without an approval prompt (it only writes .vergil/)\n${CODEX_APPROVAL_TABLE}\napproval_mode = "approve"\n`;
+}
+
+// ---- setup section ----------------------------------------------------------
+
+function sourceLabel(src: SetupSetting["source"], t: T): string {
+  return {
+    default: t("default"),
+    "user file": t("user file"),
+    "project file": t("project file"),
+    environment: t("VS Code settings or plugin option"),
+  }[src];
+}
+
+/** The setup section of the sidebar, from setup/status and the last detail test. */
+export function setupView(
+  st: SetupStatus,
+  t: T,
+  opts: { test?: DetailCheck | "running"; devPlugin?: string } = {},
+): SetupView {
+  const agents: SetupRow[] = st.agents.map((a) => {
+    if (a.connected && a.needsApproval) {
+      return {
+        label: a.name,
+        value: t("connected"),
+        note: t("asks before every explanation"),
+        state: "warn",
+        action: { label: t("Allow"), message: { type: "allowCodex" } },
+      };
+    }
+    if (a.connected) return { label: a.name, value: t("connected"), note: a.version ? t("plugin {0}", a.version) : undefined, state: "ok" };
+    if (!a.cli) return { label: a.name, value: t("not installed"), state: "off" };
+    return { label: a.name, value: t("not connected"), state: "off", action: { label: t("Connect"), message: { type: "connect", agent: a.id } } };
+  });
+  const lang = st.language.value || t("the language you write to the agent in");
+  const detail = st.detailProvider.value === "off" ? t("off") : `${st.detailProvider.value} \u00b7 ${st.detailModel.value || "?"}`;
+  const settings: SetupRow[] = [
+    { label: t("Language"), value: lang, note: sourceLabel(st.language.source, t) },
+    {
+      label: t("Detail model"),
+      value: detail,
+      note: sourceLabel(st.detailProvider.source === "default" ? st.detailModel.source : st.detailProvider.source, t),
+      action: st.detailProvider.value === "off" ? undefined : { label: t("Test"), message: { type: "testDetail" } },
+    },
+  ];
+  let test: SetupView["test"];
+  if (opts.test === "running") test = { state: "running", text: t("Testing the detail model...") };
+  else if (opts.test?.ok) test = { state: "ok", text: t("{0} answered in {1} s", opts.test.model ?? "", (opts.test.millis / 1000).toFixed(1)) };
+  else if (opts.test) test = { state: "error", text: opts.test.error ?? t("no answer") };
+  const anyConnected = st.agents.some((a) => a.connected) || !!opts.devPlugin;
+  return {
+    open: !anyConnected || st.agents.some((a) => a.needsApproval) || !!st.configError || test?.state === "error",
+    agents,
+    settings,
+    test,
+    error: st.configError,
+    devPlugin: opts.devPlugin,
+  };
 }

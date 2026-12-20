@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
+import { previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -18,6 +18,12 @@ describe("sessions", () => {
     expect(sessions[0]!.annotations.map((a) => a.id)).toEqual(["ann_21", "ann_22", "ann_23"]);
     expect(progress(sessions[0]!)).toEqual({ approved: 1, total: 3 });
     expect(positionInSession(sessions, "ann_23")).toEqual({ index: 3, total: 3 });
+  });
+
+  test("previous goes back and wraps around", () => {
+    expect(previousAnnotation(sessions, "ann_22")?.id).toBe("ann_21");
+    expect(previousAnnotation(sessions, "ann_21")?.id).toBe("ann_23");
+    expect(previousAnnotation([])).toBeUndefined();
   });
 
   test("next skips approved and wraps around", () => {
@@ -60,6 +66,22 @@ describe("markdown", () => {
     expect(md).toContain(commandUri("vergil.unapprove", "ann_01"));
   });
 
+  test("shows the backend's related symbols, translated", () => {
+    const it: T = (m, ...args) => fmt(({ calls: "chiama", "called by": "chiamata da" } as Record<string, string>)[m] ?? m, ...args);
+    const md = explanationMarkdown(ann("ann_01", "s"), {
+      state: "aligned",
+      range: { startLine: 1, endLine: 1 },
+      related: [
+        { symbol: "validateCoupon", file: "src/orders/coupon.ts", line: 39, relation: "calls" },
+        { symbol: "OrderService.checkout", file: "src/orders/service.ts", line: 15, relation: "called-by" },
+      ],
+      t: it,
+    });
+    expect(md).toContain(`[chiama \`validateCoupon\` coupon\\.ts:39](${commandUri("vergil.goToSymbol", "validateCoupon", "src/orders/coupon.ts", 39)})`);
+    expect(md).toContain("[chiamata da `OrderService.checkout` service\\.ts:15]");
+    expect(md).toContain(`[$(sparkle)](${commandUri("vergil.explainAt", "src/orders/coupon.ts", 39)} "Explain")`);
+  });
+
   test("removed code has no line-by-line action", () => {
     const md = explanationMarkdown({ ...ann("ann_01", "s"), kind: "removed" }, { state: "aligned", range: { startLine: 1, endLine: 1 } });
     expect(md).not.toContain("vergil.lines");
@@ -86,9 +108,10 @@ describe("sidebar", () => {
 
   test("line steps follow the block's current position", () => {
     const a: Annotation = { ...ann("ann_01", "s"), lineByLine: [{ lines: [1, 1], text: "Sig" }, { lines: [5, 7], text: "Guard" }] };
-    expect(lineSteps(a, 44)).toEqual([
-      { label: ":44", text: "Sig", range: [44, 44] },
-      { label: ":48-50", text: "Guard", range: [48, 50] },
+    const withQa = { ...a, qa: [{ lines: [6, 6] as [number, number], question: "why?", answer: "because", model: "m", at: "" }] };
+    expect(lineSteps(withQa, 44)).toEqual([
+      { label: ":44", text: "Sig", range: [44, 44], qa: [] },
+      { label: ":48-50", text: "Guard", range: [48, 50], qa: [{ question: "why?", answer: "because" }] },
     ]);
   });
 
@@ -123,5 +146,41 @@ describe("codex", () => {
     expect(next).toBe('model = "x"\n\n# Vergil: record explanations without an approval prompt (it only writes .vergil/)\n[plugins."vergil@vergil".mcp_servers.vergil.tools.annotate]\napproval_mode = "approve"\n');
     expect(withCodexApproval(next)).toBeUndefined();
     expect(withCodexApproval(undefined)).toStartWith("# Vergil");
+  });
+});
+
+describe("setup", () => {
+  const status = (over: Partial<import("./types").SetupStatus> = {}): import("./types").SetupStatus => ({
+    version: "0.1.0", root: "/p", userFile: "/u.json", projectFile: "/p/.vergil/config.json",
+    language: { value: "", source: "default" },
+    detailProvider: { value: "claude", source: "default" },
+    detailModel: { value: "haiku", source: "default" },
+    agents: [
+      { id: "claude", name: "Claude Code", cli: true, connected: false },
+      { id: "codex", name: "Codex CLI", cli: false, connected: false },
+    ],
+    ...over,
+  });
+
+  test("nothing connected: open, with a connect action", () => {
+    const v = setupView(status(), fmt);
+    expect(v.open).toBe(true);
+    expect(v.agents[0]).toMatchObject({ value: "not connected", action: { message: { type: "connect", agent: "claude" } } });
+    expect(v.agents[1]).toMatchObject({ value: "not installed", state: "off" });
+    expect(v.settings[0]).toMatchObject({ value: "the language you write to the agent in", note: "default" });
+    expect(v.settings[1]).toMatchObject({ value: "claude \u00b7 haiku", action: { message: { type: "testDetail" } } });
+  });
+
+  test("connected: closed; Codex approval and test results", () => {
+    const st = status({ agents: [{ id: "codex", name: "Codex CLI", cli: true, connected: true, needsApproval: true }], language: { value: "Italian", source: "project file" } });
+    const v = setupView(st, fmt, { test: { ok: true, model: "claude:haiku", millis: 1758 } });
+    expect(v.open).toBe(true); // approval missing
+    expect(v.agents[0]).toMatchObject({ state: "warn", action: { message: { type: "allowCodex" } } });
+    expect(v.test).toEqual({ state: "ok", text: "claude:haiku answered in 1.8 s" });
+    const ok = setupView(status({ agents: [{ id: "claude", name: "Claude Code", cli: true, connected: true, version: "0.1.0" }] }), fmt);
+    expect(ok.open).toBe(false);
+    expect(ok.agents[0]).toMatchObject({ value: "connected", note: "plugin 0.1.0", state: "ok" });
+    expect(setupView(status(), fmt, { devPlugin: "dev" }).open).toBe(false);
+    expect(setupView(status(), fmt, { test: { ok: false, millis: 1, error: "claude not found" } }).test).toEqual({ state: "error", text: "claude not found" });
   });
 });

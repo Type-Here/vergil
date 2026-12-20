@@ -15,13 +15,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/Type-Here/vergil/internal/anchor"
 	"github.com/Type-Here/vergil/internal/config"
 	"github.com/Type-Here/vergil/internal/detail"
+	"github.com/Type-Here/vergil/internal/index"
 	"github.com/Type-Here/vergil/internal/model"
+	"github.com/Type-Here/vergil/internal/setup"
 	"github.com/Type-Here/vergil/internal/store"
 )
 
@@ -61,15 +64,146 @@ type Resolved struct {
 }
 
 type Handler struct {
-	Store *store.Store
+	Store   *store.Store
+	Version string
 	// NewProvider builds the detail model; nil means detail.NewProvider.
 	NewProvider func(config.Detail) (detail.Provider, error)
+
+	indexOnce sync.Once
+	index     *index.Index
+}
+
+func (h *Handler) projectIndex() *index.Index {
+	h.indexOnce.Do(func() { h.index = index.New(h.Store.Root) })
+	return h.index
 }
 
 // slow methods run in their own goroutine so they do not hold up the others.
-var slow = map[string]bool{"annotations/detail": true}
+var slow = map[string]bool{"annotations/detail": true, "setup/testDetail": true, "annotations/related": true, "symbols/explain": true, "lines/ask": true}
+
+// DetailCheck is the answer of setup/testDetail.
+type DetailCheck struct {
+	OK     bool   `json:"ok"`
+	Model  string `json:"model,omitempty"`
+	Millis int64  `json:"millis"`
+	Error  string `json:"error,omitempty"`
+}
+
+func (h *Handler) testDetail() DetailCheck {
+	start := time.Now()
+	done := func(c DetailCheck) DetailCheck {
+		c.Millis = time.Since(start).Milliseconds()
+		return c
+	}
+	cfg, err := config.Load(h.Store.Root)
+	if err != nil {
+		return done(DetailCheck{Error: err.Error()})
+	}
+	newProvider := h.NewProvider
+	if newProvider == nil {
+		newProvider = detail.NewProvider
+	}
+	p, err := newProvider(cfg.Detail)
+	if err != nil {
+		return done(DetailCheck{Error: err.Error()})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := detail.Check(ctx, p); err != nil {
+		return done(DetailCheck{Model: p.Name(), Error: err.Error()})
+	}
+	return done(DetailCheck{OK: true, Model: p.Name()})
+}
 
 const detailTimeout = 3 * time.Minute
+
+// explainer builds the detail generator from the current configuration.
+func (h *Handler) explainer() (*detail.Explainer, error) {
+	cfg, err := config.Load(h.Store.Root) // read on every call: edits apply without a restart
+	if err != nil {
+		return nil, err
+	}
+	newProvider := h.NewProvider
+	if newProvider == nil {
+		newProvider = detail.NewProvider
+	}
+	p, err := newProvider(cfg.Detail)
+	if err != nil {
+		return nil, err
+	}
+	return &detail.Explainer{Store: h.Store, Provider: p, Language: cfg.Language, Now: time.Now}, nil
+}
+
+type explainSymbolParams struct {
+	File       string `json:"file"`
+	Text       string `json:"text"`
+	Line       int    `json:"line"`
+	Regenerate bool   `json:"regenerate"`
+}
+
+// explainSymbol explains the declaration that contains a line.
+func (h *Handler) explainSymbol(p explainSymbolParams) (detail.CodeDetail, error) {
+	rel := h.Store.Rel(p.File)
+	lines := anchor.Lines(p.Text)
+	d, ok := anchor.Enclosing(rel, lines, p.Line)
+	if !ok {
+		return detail.CodeDetail{}, fmt.Errorf("no function or type contains line %d", p.Line)
+	}
+	e, err := h.explainer()
+	if err != nil {
+		return detail.CodeDetail{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), detailTimeout)
+	defer cancel()
+	return e.ExplainCode(ctx, rel, lines, d.Range, d.Name, p.Regenerate)
+}
+
+type askParams struct {
+	ID       string      `json:"id,omitempty"` // annotation to store the answer in, if any
+	File     string      `json:"file"`
+	Text     string      `json:"text"`
+	Block    model.Range `json:"block"`
+	Step     model.Range `json:"step"`
+	Symbol   string      `json:"symbol"`
+	Question string      `json:"question"`
+}
+
+// ask answers a question about some lines; with an annotation id the
+// question and answer are stored in it.
+func (h *Handler) ask(p askParams) (model.QA, error) {
+	e, err := h.explainer()
+	if err != nil {
+		return model.QA{}, err
+	}
+	q := detail.Question{File: h.Store.Rel(p.File), Lines: anchor.Lines(p.Text), Block: p.Block, Step: p.Step, Symbol: p.Symbol, Question: p.Question}
+	var a model.Annotation
+	if p.ID != "" {
+		if a, err = h.Store.Annotation(p.ID); err != nil {
+			return model.QA{}, err
+		}
+		q.Context = strings.TrimSpace(strings.Join([]string{a.Why, a.Summary}, " "))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), detailTimeout)
+	defer cancel()
+	answer, err := e.Ask(ctx, q)
+	if err != nil {
+		return model.QA{}, err
+	}
+	qa := model.QA{
+		Lines:    [2]int{p.Step.StartLine - p.Block.StartLine + 1, p.Step.EndLine - p.Block.StartLine + 1},
+		Question: strings.TrimSpace(p.Question), Answer: answer, Model: e.Provider.Name(), At: time.Now().UTC(),
+	}
+	if p.ID != "" {
+		if cur, err := h.Store.Annotation(p.ID); err == nil { // re-read: it may have changed meanwhile
+			a = cur
+		}
+		a.QA = append(a.QA, qa)
+		if err := h.Store.SaveAnnotation(a); err != nil {
+			return qa, err
+		}
+	}
+	return qa, nil
+}
 
 func (h *Handler) explain(id string) (model.Annotation, error) {
 	cfg, err := config.Load(h.Store.Root) // read on every call: edits apply without a restart
@@ -135,6 +269,48 @@ func (h *Handler) call(method string, params json.RawMessage) (any, error) {
 			}
 		}
 		return out, nil
+	case "annotations/related":
+		// What each annotated block of a file calls and who calls it, for the
+		// IDE's Go to links. The first call indexes the project.
+		var p resolveParams
+		if json.Unmarshal(params, &p) != nil || p.File == "" {
+			return nil, errInvalidParams
+		}
+		rel := h.Store.Rel(p.File)
+		as, err := h.Store.Annotations()
+		if err != nil {
+			return nil, err
+		}
+		out := map[string][]model.Related{}
+		for _, a := range as {
+			if a.Anchor.File != rel || a.Kind == model.KindRemoved {
+				continue
+			}
+			r := anchor.Locate(p.Text, a.Anchor)
+			if r.State == anchor.Lost {
+				continue
+			}
+			if rs := h.projectIndex().Related(rel, p.Text, r.Range, a.Anchor.Symbol); len(rs) > 0 {
+				out[a.ID] = rs
+			}
+		}
+		return out, nil
+	case "symbols/explain":
+		var p explainSymbolParams
+		if json.Unmarshal(params, &p) != nil || p.File == "" || p.Line < 1 {
+			return nil, errInvalidParams
+		}
+		return h.explainSymbol(p)
+	case "lines/ask":
+		var p askParams
+		if json.Unmarshal(params, &p) != nil || p.File == "" || p.Question == "" {
+			return nil, errInvalidParams
+		}
+		return h.ask(p)
+	case "setup/status":
+		return setup.Read(h.Store.Root, h.Version, setup.DefaultEnv()), nil
+	case "setup/testDetail":
+		return h.testDetail(), nil
 	case "prompts/list":
 		ps, err := h.Store.Prompts()
 		if ps == nil {
