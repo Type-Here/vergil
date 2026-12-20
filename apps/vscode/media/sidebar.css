@@ -1,0 +1,284 @@
+/* Vergil sidebar. Tokens from docs/Vergil UI mockup.html ("Componenti, stati e token"):
+   theme colours come from VS Code, Vergil's own from the contributed colours. */
+:root {
+  --accent: var(--vscode-vergil-accent, #e8b04b);
+  --accent-surface: #2a2618;
+  --approved: var(--vscode-vergil-approved, #73c991);
+  --warning: var(--vscode-editorWarning-foreground, #f0a35c);
+  --border: var(--vscode-widget-border, #3c3c3c);
+  --muted: var(--vscode-descriptionForeground, #9d9d9d);
+  --card: var(--vscode-editorWidget-background, #252526);
+  --mono: var(--vscode-editor-font-family, "JetBrains Mono", monospace);
+}
+body.vscode-light {
+  --accent-surface: #f6ecd6;
+}
+body {
+  margin: 0;
+  padding: 0;
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: 13px;
+  line-height: 20px;
+}
+#root {
+  padding: 12px 16px 16px;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+  border-radius: 4px;
+  min-height: 32px;
+  padding: 0 12px;
+}
+button[disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+button.primary {
+  background: var(--accent);
+  color: #1f1e1d;
+  border: 1px solid var(--accent);
+  font-weight: 600;
+  min-height: 36px;
+}
+button.secondary {
+  background: transparent;
+  color: var(--vscode-foreground);
+  border: 1px solid var(--border);
+}
+a.link {
+  color: var(--vscode-textLink-foreground, #4daafc);
+  cursor: pointer;
+  text-decoration: none;
+}
+a.link:hover {
+  text-decoration: underline;
+}
+.label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.label.accent {
+  color: var(--accent);
+}
+.label.section {
+  margin: 20px 0 6px;
+}
+.title {
+  font-size: 15px;
+  line-height: 22px;
+  margin: 2px 0 10px;
+}
+.title.small {
+  font-size: 13px;
+}
+.caption {
+  font-size: 12px;
+  color: var(--muted);
+}
+.progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  background: var(--accent);
+}
+.current-group .caption {
+  margin: 6px 0 12px;
+}
+.items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px;
+  margin: 0 -8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.item:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+.item.current {
+  background: var(--vscode-list-activeSelectionBackground, #37373d);
+  color: var(--vscode-list-activeSelectionForeground, inherit);
+}
+.item-text {
+  flex: 1;
+  min-width: 0;
+}
+.symbol {
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.symbol.big {
+  font-size: 13px;
+  color: var(--accent);
+  margin: 4px 0 10px;
+}
+.meta {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--muted);
+}
+.dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted);
+  box-sizing: border-box;
+}
+.dot.approved {
+  background: var(--approved);
+  border-color: var(--approved);
+}
+.dot.toRead {
+  border-color: var(--accent);
+}
+.dot.stale {
+  border-color: var(--warning);
+  border-style: dashed;
+}
+button.icon {
+  visibility: hidden;
+  min-height: 24px;
+  height: 24px;
+  width: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--approved);
+}
+.item:hover button.icon {
+  visibility: visible;
+}
+details.group summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+details.group .items {
+  margin: 4px 0 8px 4px;
+}
+.empty {
+  color: var(--muted);
+  padding: 8px 0;
+}
+
+/* line by line */
+.lines {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 28px);
+}
+.lines-head .row,
+.card.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.segments {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.segments span {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.segments span.on {
+  background: var(--accent);
+}
+.steps {
+  flex: 1;
+  margin: 12px -8px;
+}
+.step {
+  display: flex;
+  gap: 16px;
+  padding: 10px 12px;
+  margin-bottom: 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.step:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+.step.active {
+  background: var(--accent-surface);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.step .where {
+  flex: none;
+  width: 52px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+.step.active .where {
+  color: var(--accent);
+}
+.step .text {
+  flex: 1;
+}
+.lines-foot {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  position: sticky;
+  bottom: 0;
+  padding: 12px 0 4px;
+  background: var(--vscode-sideBar-background);
+  border-top: 1px solid var(--border);
+}
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px 14px;
+  margin: 0 8px 10px;
+}
+.card.warn {
+  color: var(--vscode-foreground);
+}
+.card.warn button {
+  margin-top: 0;
+  flex: none;
+}
+.card.loading .sk {
+  height: 8px;
+  border-radius: 4px;
+  margin-top: 10px;
+  background: linear-gradient(90deg, var(--border), color-mix(in srgb, var(--border) 50%, transparent), var(--border));
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+.card.loading .sk.short {
+  width: 75%;
+}
+.card.loading .sk.mid {
+  width: 85%;
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}

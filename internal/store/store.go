@@ -120,6 +120,21 @@ func (s *Store) SaveEdit(e model.Edit) error {
 	return writeJSON(filepath.Join(s.dir("edits"), e.ID+".json"), e)
 }
 
+// SavePrompt stores a user request, keyed by its prompt id.
+func (s *Store) SavePrompt(p model.Prompt) error {
+	if p.ID == "" || strings.ContainsAny(p.ID, `/\`) {
+		return fmt.Errorf("invalid prompt id %q", p.ID)
+	}
+	return writeJSON(filepath.Join(s.dir("prompts"), p.ID+".json"), p)
+}
+
+// Prompts returns the recorded user requests, oldest first.
+func (s *Store) Prompts() ([]model.Prompt, error) {
+	ps, err := readAll[model.Prompt](s.dir("prompts"))
+	sort.Slice(ps, func(i, j int) bool { return ps[i].Timestamp.Before(ps[j].Timestamp) })
+	return ps, err
+}
+
 // Annotations returns all annotations, oldest first.
 func (s *Store) Annotations() ([]model.Annotation, error) {
 	as, err := readAll[model.Annotation](s.dir("annotations"))

@@ -63,7 +63,7 @@ func (c *call) file(rel string) (*changes.File, error) {
 
 func (c *call) newAnnotation(rel, symbol, why string, kind model.Kind, r model.Range, f *changes.File) model.Annotation {
 	a := model.Annotation{
-		ID: store.NewID("ann_"), CreatedAt: c.now.UTC(), SessionID: c.turn.SessionID, Kind: kind,
+		ID: store.NewID("ann_"), CreatedAt: c.now.UTC(), SessionID: c.turn.SessionID, PromptID: c.turn.PromptID, Kind: kind,
 		Why: why, Status: model.StatusPending, Language: c.s.Language,
 		Anchor: model.Anchor{File: rel, Symbol: symbol, Range: r},
 	}

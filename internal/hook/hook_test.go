@@ -93,3 +93,20 @@ func TestStop(t *testing.T) {
 		}
 	}
 }
+
+func TestUserPromptSubmit(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CLAUDE_PROJECT_DIR", root)
+	long := strings.Repeat("x", 600)
+	for _, text := range []string{"  Add coupons  ", "", long} {
+		in, _ := json.Marshal(map[string]any{"session_id": "s1", "prompt_id": "p" + fmt.Sprint(len(text)), "prompt": text})
+		if err := UserPromptSubmit(bytes.NewReader(in)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, _ := store.New(root)
+	ps, _ := s.Prompts()
+	if len(ps) != 2 || ps[0].Text != "Add coupons" || ps[0].SessionID != "s1" || len([]rune(ps[1].Text)) != model.PromptTextMax {
+		t.Fatalf("got %+v", ps)
+	}
+}

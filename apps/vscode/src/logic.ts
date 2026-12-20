@@ -1,17 +1,27 @@
-// UI-independent logic, unit-tested with `bun test`.
-import type { Annotation, AnchorState, Kind } from "./types";
+// UI-independent logic, unit-tested with `bun test`. Every user-visible
+// string goes through a `T` function: vscode.l10n.t in the extension, `fmt`
+// (English, no translation) in tests.
+import type { Annotation, AnchorState, Kind, Prompt, Resolved } from "./types";
 
+/** Translates a message and fills {0}, {1}... placeholders. */
+export type T = (message: string, ...args: Array<string | number | boolean>) => string;
+
+export const fmt: T = (message, ...args) => message.replace(/\{(\d+)\}/g, (m, i: string) => String(args[Number(i)] ?? m));
+
+/** A group of changes: one user request (or one session, for older data). */
 export interface Session {
   id: string;
+  title: string; // the user's request, "" when unknown
   annotations: Annotation[]; // oldest first
   startedAt: string;
 }
 
-/** Groups annotations by Claude session, newest session first. */
-export function groupSessions(all: Annotation[]): Session[] {
+/** Groups annotations by user request (else by session), newest first. */
+export function groupSessions(all: Annotation[], prompts: Prompt[] = []): Session[] {
+  const titles = new Map(prompts.map((p) => [p.id, p.text]));
   const byId = new Map<string, Annotation[]>();
   for (const a of all) {
-    const key = a.sessionId ?? "";
+    const key = a.promptId || a.sessionId || "";
     const list = byId.get(key) ?? [];
     list.push(a);
     byId.set(key, list);
@@ -19,9 +29,14 @@ export function groupSessions(all: Annotation[]): Session[] {
   const sessions: Session[] = [];
   for (const [id, list] of byId) {
     list.sort((x, y) => x.id.localeCompare(y.id));
-    sessions.push({ id, annotations: list, startedAt: list[0]?.createdAt ?? "" });
+    sessions.push({ id, title: firstLine(titles.get(id) ?? ""), annotations: list, startedAt: list[0]?.createdAt ?? "" });
   }
   return sessions.sort((x, y) => y.startedAt.localeCompare(x.startedAt));
+}
+
+function firstLine(text: string): string {
+  const line = text.trim().split("\n")[0] ?? "";
+  return line.length > 120 ? line.slice(0, 119) + "\u2026" : line;
 }
 
 export function progress(s: Session): { approved: number; total: number } {
@@ -29,9 +44,9 @@ export function progress(s: Session): { approved: number; total: number } {
 }
 
 /**
- * Next annotation to look at after `currentId` in the same session: the first
+ * Next annotation to look at after `currentId` in the same group: the first
  * not-approved one after it, wrapping around. Without a current one, the first
- * not-approved annotation of the newest session.
+ * not-approved annotation of the newest group.
  */
 export function nextAnnotation(sessions: Session[], currentId?: string): Annotation | undefined {
   const session = (currentId && sessions.find((s) => s.annotations.some((a) => a.id === currentId))) || sessions[0];
@@ -53,7 +68,16 @@ export function positionInSession(sessions: Session[], id: string): { index: num
   return undefined;
 }
 
-const kindLabel: Record<Kind, string> = { added: "Added", modified: "Modified", removed: "Removed" };
+export function kindLabel(kind: Kind, t: T): string {
+  return { added: t("Added"), modified: t("Modified"), removed: t("Removed") }[kind];
+}
+
+/** Badge colours of the mockup: text and surface per kind. */
+const kindColors: Record<Kind, [string, string]> = {
+  added: ["#E8B04B", "#2a2618"],
+  modified: ["#4daafc", "#1b2a3a"],
+  removed: ["#f48771", "#3a2220"],
+};
 
 /** Encodes arguments for a `command:` link in trusted markdown. */
 export function commandUri(command: string, ...args: unknown[]): string {
@@ -68,47 +92,50 @@ function code(text: string): string {
   return "`" + text.replace(/`/g, "'") + "`";
 }
 
-/** Markdown body of the explanation popover (a comment thread). */
+function label(text: string): string {
+  return `<span style="color:#9d9d9d;">${text.toUpperCase()}</span>`;
+}
+
+/** Markdown body of the explanation card (a comment thread), laid out as in the mockup. */
 export function explanationMarkdown(
   a: Annotation,
-  opts: { state: AnchorState; range: { startLine: number; endLine: number }; position?: { index: number; total: number } },
+  opts: {
+    state: AnchorState;
+    range: { startLine: number; endLine: number };
+    position?: { index: number; total: number };
+    detailStale?: boolean;
+    t?: T;
+  },
 ): string {
-  const parts: string[] = [];
-  const where = `lines ${opts.range.startLine}-${opts.range.endLine}`;
-  const pos = opts.position ? ` \u00b7 change ${opts.position.index} of ${opts.position.total}` : "";
-  parts.push(`**${kindLabel[a.kind]}** ${code(a.anchor.symbol ?? a.anchor.file)} \u00b7 ${where}${pos}`);
-  if (opts.state !== "aligned") {
-    parts.push(
-      opts.state === "changed"
-        ? "$(warning) The code changed after this explanation; it may no longer be accurate."
-        : "$(warning) The explained code can no longer be found in this file.",
-    );
+  const t = opts.t ?? fmt;
+  const [fg, bg] = kindColors[a.kind];
+  const badge = `<span style="color:${fg};background-color:${bg};">&nbsp;${kindLabel(a.kind, t)}&nbsp;</span>`;
+  const where = t("lines {0}-{1}", opts.range.startLine, opts.range.endLine);
+  const pos = opts.position ? ` \u00b7 ${t("Change {0} of {1}", opts.position.index, opts.position.total)}` : "";
+  const parts: string[] = [`${badge} ${code(a.anchor.symbol ?? a.anchor.file)} \u00b7 ${where}${pos}`];
+  if (opts.state === "changed") parts.push(`$(warning) ${t("The code changed after this explanation; it may no longer be accurate.")}`);
+  if (opts.state === "lost") parts.push(`$(warning) ${t("The explained code can no longer be found in this file.")}`);
+  if (a.summary) {
+    parts.push(`### ${escapeMd(a.summary)}`);
+    if (opts.detailStale) {
+      parts.push(`$(warning) ${t("The code changed after the detailed explanation.")} [${t("Regenerate")}](${commandUri("vergil.detail", a.id)})`);
+    }
   }
-  if (a.summary) parts.push(escapeMd(a.summary));
-  if (a.why) parts.push(`**Why** ${escapeMd(a.why)}`);
-  if (a.lineByLine?.length) {
-    const notes = a.lineByLine.map(({ lines: [s, e], text }) => {
-      const from = opts.range.startLine + s - 1;
-      const to = opts.range.startLine + e - 1;
-      return `- \`${from === to ? from : `${from}-${to}`}\` ${escapeMd(text)}`;
-    });
-    parts.push(`**Line by line**\n\n${notes.join("\n")}`);
-  }
+  if (a.why) parts.push(`${label(t("Why"))} &nbsp; ${escapeMd(a.why)}`);
   if (a.related?.length) {
     const links = a.related.map((r) => {
-      const loc = r.file ? ` (${escapeMd(r.file)}${r.line ? `:${r.line}` : ""})` : "";
+      const loc = r.file ? ` ${escapeMd(r.file)}${r.line ? `:${r.line}` : ""}` : "";
       return `[${escapeMd(r.relation)} ${code(r.symbol)}${loc}](${commandUri("vergil.goToSymbol", r.symbol, r.file ?? "", r.line ?? 0)})`;
     });
-    parts.push(`**Related** ${links.join(" \u00b7 ")}`);
+    parts.push(`${label(t("Related"))} &nbsp; ${links.join(" \u00b7 ")}`);
   }
-  const detail = a.detail
-    ? `[$(refresh) Explain again](${commandUri("vergil.detail", a.id)})`
-    : `[$(sparkle) Explain in detail](${commandUri("vergil.detail", a.id)})`;
-  const actions =
+  const lines = a.kind === "removed" ? [] : [`[$(list-ordered) ${t("Line by line")}](${commandUri("vergil.lines", a.id)})`];
+  const approve =
     a.status === "approved"
-      ? [`$(pass-filled) Approved`, `[Undo](${commandUri("vergil.unapprove", a.id)})`, detail, `[Next $(arrow-right)](${commandUri("vergil.next", a.id)})`]
-      : [`[$(check) I have read it, approve](${commandUri("vergil.approve", a.id)})`, detail, `[Next $(arrow-right)](${commandUri("vergil.next", a.id)})`];
-  parts.push("---", actions.join(" \u00b7 "));
+      ? [`$(pass-filled) ${t("Approved")}`, `[${t("Undo")}](${commandUri("vergil.unapprove", a.id)})`]
+      : [`[$(circle-large-outline) ${t("I have read it, approve")}](${commandUri("vergil.approve", a.id)})`];
+  const next = `[${t("Next")} $(arrow-right)](${commandUri("vergil.next", a.id)})`;
+  parts.push("---", [...lines, ...approve, next].join(" &nbsp;\u00b7&nbsp; "));
   return parts.join("\n\n");
 }
 
@@ -127,4 +154,129 @@ export function settingsEnv(get: (key: string) => string | undefined): Record<st
     if (v) env[name] = v;
   }
   return env;
+}
+
+// ---- sidebar ----------------------------------------------------------------
+// The sidebar webview renders this state; it holds no logic of its own.
+
+/** Explanation states of the mockup. */
+export type ItemState = "approved" | "toRead" | "waiting" | "stale";
+
+export interface SidebarItem {
+  id: string;
+  symbol: string;
+  file: string;
+  kind: Kind;
+  state: ItemState;
+  stateLabel: string;
+  current: boolean;
+}
+
+export interface SidebarGroup {
+  id: string;
+  title: string;
+  caption: string; // "1 of 5 changes approved"
+  approved: number;
+  total: number;
+  items: SidebarItem[];
+}
+
+export interface LineStep {
+  label: string; // ":44" or ":48-50"
+  text: string;
+  range: [number, number]; // file lines, now
+}
+
+export interface LinesView {
+  id: string;
+  symbol: string;
+  steps: LineStep[];
+  index: number;
+  loading: boolean;
+  error?: string;
+  stale: boolean;
+}
+
+/** Messages from the sidebar webview to the extension. */
+export type WebviewMessage =
+  | { type: "ready" }
+  | { type: "reveal"; id: string }
+  | { type: "approve"; id: string }
+  | { type: "lines"; id: string }
+  | { type: "step"; index: number }
+  | { type: "list" }
+  | { type: "regenerate"; id: string };
+
+export interface SidebarState {
+  mode: "list" | "lines";
+  current?: SidebarGroup;
+  earlier: SidebarGroup[];
+  lines?: LinesView;
+  strings: Record<string, string>;
+}
+
+export function itemState(a: Annotation, r: Resolved | undefined, current: boolean): ItemState {
+  if (r && r.state !== "aligned") return "stale";
+  if (a.status === "approved") return "approved";
+  return current || a.status === "read" ? "toRead" : "waiting";
+}
+
+export function sidebarGroups(
+  sessions: Session[],
+  resolved: (a: Annotation) => Resolved | undefined,
+  currentId: string | undefined,
+  t: T,
+): SidebarGroup[] {
+  const labels: Record<ItemState, string> = {
+    approved: t("approved"),
+    toRead: t("to read"),
+    waiting: t("waiting"),
+    stale: t("not aligned"),
+  };
+  return sessions.map((s) => {
+    const p = progress(s);
+    const date = s.startedAt ? new Date(s.startedAt).toLocaleString() : "";
+    return {
+      id: s.id,
+      title: s.title || t("Changes of {0}", date),
+      caption: t("{0} of {1} changes approved", p.approved, p.total),
+      approved: p.approved,
+      total: p.total,
+      items: s.annotations.map((a) => {
+        const current = a.id === currentId;
+        const state = itemState(a, resolved(a), current);
+        const file = a.anchor.file.split("/").pop() ?? a.anchor.file;
+        return { id: a.id, symbol: a.anchor.symbol || t("(top level)"), file, kind: a.kind, state, stateLabel: labels[state], current };
+      }),
+    };
+  });
+}
+
+/** The line-by-line steps of an annotation, at the block's current lines. */
+export function lineSteps(a: Annotation, blockStart: number): LineStep[] {
+  return (a.lineByLine ?? []).map(({ lines: [s, e], text }) => {
+    const from = blockStart + s - 1;
+    const to = blockStart + e - 1;
+    return { label: from === to ? `:${from}` : `:${from}-${to}`, text, range: [from, to] };
+  });
+}
+
+/** Strings the webview shows, translated by the extension. */
+export function sidebarStrings(t: T): Record<string, string> {
+  return {
+    currentRequest: t("Current request"),
+    earlier: t("Earlier requests"),
+    empty: t('No explanations yet. Start Claude Code in this folder with the Vergil plugin and the "vergil:guided" output style, then ask for a change.'),
+    lineByLine: t("Line by line"),
+    backToList: t("Back to the list"),
+    step: t("Step {0} of {1}"),
+    back: t("Back"),
+    next: t("Next step"),
+    loading: t("Writing the line-by-line explanation..."),
+    retry: t("Try again"),
+    stale: t("The code changed after this explanation."),
+    regenerate: t("Regenerate"),
+    approve: t("Approve"),
+    noSteps: t("The detail model gave no line notes for this block."),
+  };
 }

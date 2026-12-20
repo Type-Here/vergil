@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { commandUri, explanationMarkdown, groupSessions, nextAnnotation, positionInSession, progress, settingsEnv } from "./logic";
+import { commandUri, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -30,13 +30,14 @@ describe("sessions", () => {
 });
 
 describe("markdown", () => {
-  test("escapes model text and links related symbols", () => {
+  test("lays out the card: badge, symbol, why, related, actions", () => {
     const a = { ...ann("ann_01", "s"), why: "Because [reasons]", related: [{ symbol: "validateCoupon", file: "src/c.ts", line: 12, relation: "calls" }] };
     const md = explanationMarkdown(a, { state: "aligned", range: { startLine: 4, endLine: 9 }, position: { index: 2, total: 5 } });
-    expect(md).toContain("**Added** `A.f` \u00b7 lines 4-9 \u00b7 change 2 of 5");
-    expect(md).toContain("Does \\*x\\*");
-    expect(md).toContain("Because \\[reasons\\]");
+    expect(md).toContain("&nbsp;Added&nbsp;</span> `A.f` \u00b7 lines 4-9 \u00b7 Change 2 of 5");
+    expect(md).toContain("### Does \\*x\\*");
+    expect(md).toContain("WHY</span> &nbsp; Because \\[reasons\\]");
     expect(md).toContain(commandUri("vergil.goToSymbol", "validateCoupon", "src/c.ts", 12));
+    expect(md).toContain(commandUri("vergil.lines", "ann_01"));
     expect(md).toContain(commandUri("vergil.approve", "ann_01"));
     expect(md).not.toContain("$(warning)");
   });
@@ -44,31 +45,51 @@ describe("markdown", () => {
   test("shows only the why when there is no summary", () => {
     const { summary: _, ...a } = { ...ann("ann_01", "s"), why: "Keeps it simple" };
     const md = explanationMarkdown(a, { state: "aligned", range: { startLine: 1, endLine: 1 } });
-    expect(md).toContain("**Why** Keeps it simple");
+    expect(md).toContain("Keeps it simple");
+    expect(md).not.toContain("###");
     expect(md).not.toContain("undefined");
   });
 
-  test("warns when the code changed", () => {
-    const md = explanationMarkdown(ann("ann_01", "s", "approved"), { state: "changed", range: { startLine: 1, endLine: 1 } });
+  test("warns when the code or the detail changed, translated", () => {
+    const it: T = (m, ...args) => fmt(({ "Regenerate": "Rigenera", "lines {0}-{1}": "righe {0}-{1}" } as Record<string, string>)[m] ?? m, ...args);
+    const a: Annotation = { ...ann("ann_01", "s", "approved"), detail: { generatedAt: "", model: "m", contentHash: "" } };
+    const md = explanationMarkdown(a, { state: "changed", range: { startLine: 1, endLine: 3 }, detailStale: true, t: it });
     expect(md).toContain("$(warning) The code changed");
+    expect(md).toContain(`[Rigenera](${commandUri("vergil.detail", "ann_01")})`);
+    expect(md).toContain("righe 1-3");
     expect(md).toContain(commandUri("vergil.unapprove", "ann_01"));
+  });
+
+  test("removed code has no line-by-line action", () => {
+    const md = explanationMarkdown({ ...ann("ann_01", "s"), kind: "removed" }, { state: "aligned", range: { startLine: 1, endLine: 1 } });
+    expect(md).not.toContain("vergil.lines");
   });
 });
 
-describe("detail", () => {
-  test("offers the detail, then shows notes at the block's current lines", () => {
-    const fresh = explanationMarkdown(ann("ann_01", "s"), { state: "aligned", range: { startLine: 10, endLine: 14 } });
-    expect(fresh).toContain(`[$(sparkle) Explain in detail](${commandUri("vergil.detail", "ann_01")})`);
-    const a: Annotation = {
-      ...ann("ann_01", "s"),
-      summary: "Adds *two* numbers",
-      lineByLine: [{ lines: [1, 1], text: "Declares it" }, { lines: [2, 4], text: "Guards" }],
-      detail: { generatedAt: "", model: "claude:haiku", contentHash: "" },
-    };
-    const md = explanationMarkdown(a, { state: "aligned", range: { startLine: 10, endLine: 14 } });
-    expect(md).toContain("Adds \\*two\\* numbers");
-    expect(md).toContain("- `10` Declares it\n- `11-13` Guards");
-    expect(md).toContain("$(refresh) Explain again");
+describe("sidebar", () => {
+  test("groups by request with the prompt as title", () => {
+    const a1 = { ...ann("ann_41", "s1"), promptId: "p1" };
+    const a2 = { ...ann("ann_42", "s1", "approved"), promptId: "p1" };
+    const a3 = { ...ann("ann_43", "s1"), promptId: "p2" };
+    const sessions = groupSessions([a1, a2, a3], [{ id: "p1", sessionId: "s1", text: "Add coupons\nand more", timestamp: "" }]);
+    expect(sessions.map((s) => [s.id, s.title])).toEqual([["p2", ""], ["p1", "Add coupons"]]);
+    const groups = sidebarGroups(sessions, () => undefined, "ann_41", fmt);
+    expect(groups[1]!.caption).toBe("1 of 2 changes approved");
+    expect(groups[1]!.items.map((i) => [i.state, i.current])).toEqual([["toRead", true], ["approved", false]]);
+    expect(groups[0]!.title).toStartWith("Changes of ");
+    expect(groups[0]!.items[0]!.state).toBe("waiting");
+  });
+
+  test("stale wins over approval", () => {
+    expect(itemState(ann("ann_01", "s", "approved"), { id: "ann_01", range: { startLine: 1, endLine: 1 }, state: "changed" }, false)).toBe("stale");
+  });
+
+  test("line steps follow the block's current position", () => {
+    const a: Annotation = { ...ann("ann_01", "s"), lineByLine: [{ lines: [1, 1], text: "Sig" }, { lines: [5, 7], text: "Guard" }] };
+    expect(lineSteps(a, 44)).toEqual([
+      { label: ":44", text: "Sig", range: [44, 44] },
+      { label: ":48-50", text: "Guard", range: [48, 50] },
+    ]);
   });
 
   test("passes only non-empty settings to the backend", () => {
@@ -76,4 +97,3 @@ describe("detail", () => {
     expect(settingsEnv((k) => values[k])).toEqual({ VERGIL_LANGUAGE: "Italian", VERGIL_DETAIL_PROVIDER: "ollama" });
   });
 });
-

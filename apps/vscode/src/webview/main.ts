@@ -1,0 +1,145 @@
+// Sidebar webview: renders the state the extension sends and reports clicks.
+// It holds no logic: everything it shows is computed in logic.ts.
+import type { LinesView, SidebarGroup, SidebarItem, SidebarState, WebviewMessage } from "../logic";
+
+declare function acquireVsCodeApi(): { postMessage(msg: unknown): void };
+
+const vscode = acquireVsCodeApi();
+const post = (m: WebviewMessage) => vscode.postMessage(m);
+const root = document.getElementById("root")!;
+let state: SidebarState | undefined;
+
+function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: { class?: string; title?: string; onclick?: (e: MouseEvent) => void; disabled?: boolean } = {},
+  ...children: Array<Node | string | undefined | false>
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  if (props.class) el.className = props.class;
+  if (props.title) el.title = props.title;
+  const onclick = props.onclick;
+  if (onclick) el.addEventListener("click", (e) => onclick(e as MouseEvent));
+  if (props.disabled) el.setAttribute("disabled", "");
+  for (const c of children) if (c !== undefined && c !== false) el.append(c);
+  return el;
+}
+
+function fill(template: string, ...args: Array<string | number>): string {
+  return template.replace(/\{(\d+)\}/g, (m, i: string) => String(args[Number(i)] ?? m));
+}
+
+function progressBar(done: number, total: number): HTMLElement {
+  const bar = h("div", { class: "progress" }, h("div", { class: "progress-fill" }));
+  (bar.firstChild as HTMLElement).style.width = total ? `${(100 * done) / total}%` : "0";
+  return bar;
+}
+
+function item(it: SidebarItem): HTMLElement {
+  const s = state!.strings;
+  const row = h(
+    "div",
+    { class: `item${it.current ? " current" : ""}`, title: `${it.file} \u00b7 ${it.stateLabel}`, onclick: () => post({ type: "reveal", id: it.id }) },
+    h("span", { class: `dot ${it.state}` }),
+    h("div", { class: "item-text" }, h("div", { class: "symbol" }, it.symbol), h("div", { class: "meta" }, `${it.file} \u00b7 ${it.stateLabel}`)),
+  );
+  if (it.state !== "approved") {
+    row.append(
+      h("button", {
+        class: "icon approve",
+        title: s.approve,
+        onclick: (e) => {
+          e.stopPropagation();
+          post({ type: "approve", id: it.id });
+        },
+      }, "\u2713"),
+    );
+  }
+  return row;
+}
+
+function group(g: SidebarGroup, current: boolean): HTMLElement {
+  const s = state!.strings;
+  if (current) {
+    return h(
+      "section",
+      { class: "group current-group" },
+      h("div", { class: "label" }, s.currentRequest),
+      h("div", { class: "title" }, g.title),
+      progressBar(g.approved, g.total),
+      h("div", { class: "caption" }, g.caption),
+      h("div", { class: "items" }, ...g.items.map(item)),
+    );
+  }
+  const details = h("details", { class: "group" });
+  details.append(h("summary", {}, h("span", { class: "title small" }, g.title), h("span", { class: "caption" }, ` \u00b7 ${g.approved}/${g.total}`)));
+  details.append(h("div", { class: "items" }, ...g.items.map(item)));
+  return details;
+}
+
+function list(): HTMLElement {
+  const s = state!.strings;
+  if (!state!.current) return h("div", { class: "empty" }, s.empty);
+  const out = h("div", {}, group(state!.current, true));
+  if (state!.earlier.length) {
+    out.append(h("div", { class: "label section" }, s.earlier), ...state!.earlier.map((g) => group(g, false)));
+  }
+  return out;
+}
+
+function lines(v: LinesView): HTMLElement {
+  const s = state!.strings;
+  const total = v.steps.length;
+  const head = h(
+    "div",
+    { class: "lines-head" },
+    h("div", { class: "row" }, h("span", { class: "label accent" }, s.lineByLine), h("a", { class: "link", onclick: () => post({ type: "list" }) }, `\u2190 ${s.backToList}`)),
+    h("div", { class: "symbol big" }, v.symbol),
+  );
+  if (total) {
+    const seg = h("div", { class: "segments" });
+    for (let i = 0; i < total; i++) seg.append(h("span", { class: i <= v.index ? "on" : "" }));
+    head.append(seg, h("div", { class: "caption" }, fill(s.step ?? "", v.index + 1, total)));
+  }
+  const body = h("div", { class: "steps" });
+  if (v.loading) {
+    body.append(h("div", { class: "card loading" }, h("div", { class: "caption" }, s.loading), h("div", { class: "sk" }), h("div", { class: "sk short" }), h("div", { class: "sk mid" })));
+  } else if (v.error) {
+    body.append(h("div", { class: "card warn" }, h("div", {}, v.error), h("button", { class: "secondary", onclick: () => post({ type: "lines", id: v.id }) }, s.retry)));
+  } else if (!total) {
+    body.append(h("div", { class: "empty" }, s.noSteps));
+  } else {
+    if (v.stale) {
+      body.append(h("div", { class: "card warn row" }, h("span", {}, `\u26a0 ${s.stale}`), h("button", { class: "secondary", onclick: () => post({ type: "regenerate", id: v.id }) }, s.regenerate)));
+    }
+    v.steps.forEach((st, i) =>
+      body.append(h("div", { class: `step${i === v.index ? " active" : ""}`, onclick: () => post({ type: "step", index: i }) }, h("span", { class: "where" }, st.label), h("span", { class: "text" }, st.text))),
+    );
+  }
+  const foot = h(
+    "div",
+    { class: "lines-foot" },
+    h("button", { class: "secondary", disabled: !total || v.index === 0, onclick: () => post({ type: "step", index: v.index - 1 }) }, `\u2190 ${s.back}`),
+    h("button", { class: "primary", disabled: !total || v.index >= total - 1, onclick: () => post({ type: "step", index: v.index + 1 }) }, `${s.next} \u2192`),
+  );
+  return h("div", { class: "lines" }, head, body, foot);
+}
+
+function render(): void {
+  if (!state) return;
+  root.replaceChildren(state.mode === "lines" && state.lines ? lines(state.lines) : list());
+  root.querySelector(".step.active")?.scrollIntoView({ block: "nearest" });
+}
+
+window.addEventListener("message", (e: MessageEvent<{ type: string; state?: SidebarState }>) => {
+  if (e.data.type === "state" && e.data.state) {
+    state = e.data.state;
+    render();
+  }
+});
+window.addEventListener("keydown", (e) => {
+  if (state?.mode !== "lines" || !state.lines) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowRight") post({ type: "step", index: Math.min(state.lines.index + 1, state.lines.steps.length - 1) });
+  if (e.key === "ArrowUp" || e.key === "ArrowLeft") post({ type: "step", index: Math.max(state.lines.index - 1, 0) });
+  if (e.key === "Escape") post({ type: "list" });
+});
+post({ type: "ready" });

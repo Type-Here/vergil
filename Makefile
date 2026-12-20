@@ -12,7 +12,7 @@ test: ## Run all tests
 	cd apps/vscode && bun test
 
 check: test ## Tests plus type-check and plugin validation
-	cd apps/vscode && bunx tsc --noEmit
+	cd apps/vscode && bun run check
 	claude plugin validate plugin
 
 vscode: ## Build the VS Code extension

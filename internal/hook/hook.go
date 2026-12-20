@@ -38,6 +38,7 @@ type Payload struct {
 	ToolInput      json.RawMessage `json:"tool_input"`
 	ToolResponse   json.RawMessage `json:"tool_response"`
 	StopHookActive bool            `json:"stop_hook_active"`
+	Prompt         string          `json:"prompt"`
 }
 
 // ProjectRoot picks the project directory for a hook invocation.
@@ -107,6 +108,27 @@ func PostToolUse(r io.Reader) error {
 		return nil
 	}
 	return s.SaveEdit(e)
+}
+
+// UserPromptSubmit records the user's request, so the IDE can title the
+// changes it led to. It never blocks the prompt.
+func UserPromptSubmit(r io.Reader) error {
+	var p Payload
+	if err := json.NewDecoder(r).Decode(&p); err != nil {
+		return err
+	}
+	text := strings.TrimSpace(p.Prompt)
+	if p.PromptID == "" || text == "" {
+		return nil
+	}
+	if rs := []rune(text); len(rs) > model.PromptTextMax {
+		text = string(rs[:model.PromptTextMax-1]) + "\u2026"
+	}
+	s, err := store.New(ProjectRoot(p))
+	if err != nil {
+		return err
+	}
+	return s.SavePrompt(model.Prompt{ID: p.PromptID, SessionID: p.SessionID, Text: text, Timestamp: time.Now().UTC()})
 }
 
 // StopDecision is written to stdout to keep Claude working.

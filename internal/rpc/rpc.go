@@ -56,6 +56,8 @@ type Resolved struct {
 	ID    string       `json:"id"`
 	Range model.Range  `json:"range"`
 	State anchor.State `json:"state"`
+	// DetailStale: the on-demand detail explains a different version of the block.
+	DetailStale bool `json:"detailStale,omitempty"`
 }
 
 type Handler struct {
@@ -122,10 +124,23 @@ func (h *Handler) call(method string, params json.RawMessage) (any, error) {
 		for _, a := range as {
 			if a.Anchor.File == rel {
 				r := anchor.Locate(p.Text, a.Anchor)
-				out = append(out, Resolved{ID: a.ID, Range: r.Range, State: r.State})
+				res := Resolved{ID: a.ID, Range: r.Range, State: r.State}
+				if a.Detail != nil && a.Kind != model.KindRemoved && r.State != anchor.Lost {
+					lines := anchor.Lines(p.Text)
+					if r.Range.EndLine <= len(lines) {
+						res.DetailStale = anchor.Hash(lines[r.Range.StartLine-1:r.Range.EndLine]) != a.Detail.ContentHash
+					}
+				}
+				out = append(out, res)
 			}
 		}
 		return out, nil
+	case "prompts/list":
+		ps, err := h.Store.Prompts()
+		if ps == nil {
+			ps = []model.Prompt{}
+		}
+		return ps, err
 	case "annotations/detail":
 		var p struct {
 			ID string `json:"id"`

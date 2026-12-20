@@ -13,12 +13,14 @@ Claude Code + vergil plugin
   output style "guided"   -> asks Claude for one annotate call per turn: symbol + why per changed block
   PostToolUse hook        -> records the real diff of each edit (.vergil/edits/)
   Stop hook               -> reminds Claude of changed lines left without an explanation
+  UserPromptSubmit hook   -> records the request, used to title its group of changes
   MCP server "annotate"   -> locates each symbol, derives lines and kind (added/modified/removed)
                              from the recorded diffs, stores the explanations (.vergil/annotations/)
                  |
                  v
 VS Code extension  <-- JSON-RPC over stdio -->  vergil serve
-  comment thread per explained block, CodeLens, highlight, Session view, approvals
+  explanation card per changed block, CodeLens, highlight, Vergil sidebar
+  (changes grouped by request, line-by-line walkthrough), approvals
 ```
 
 Claude only writes the symbol name and the "why": everything that can be computed (line ranges, kind, links to the edits, content hashes) is computed by the backend, which keeps the token cost of explaining a turn to a single tool call.
@@ -54,7 +56,7 @@ make vscode           # builds the extension
    claude --plugin-dir ../../plugin
    /output-style vergil:guided
    ```
-3. Ask for a change, e.g. "Add coupon discounts to checkout". Explanations appear next to each changed block; use the Session view or `Vergil: Next Explanation` to walk through them and approve them.
+3. Ask for a change, e.g. "Add coupon discounts to checkout". Explanations appear next to each changed block. The Vergil sidebar lists the changes of each request with their state; *Line by line* walks through a block step by step while the editor highlights each step. Approve each explanation once you have read it. The interface follows the VS Code display language (English and Italian).
 
 ## Configuration
 

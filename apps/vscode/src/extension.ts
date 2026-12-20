@@ -3,17 +3,31 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { Backend, findBackend } from "./backend";
-import { escapeMd, explanationMarkdown, groupSessions, settingsEnv, nextAnnotation, positionInSession, progress, type Session } from "./logic";
-import type { Annotation, Resolved, Status } from "./types";
+import {
+  explanationMarkdown,
+  groupSessions,
+  lineSteps,
+  nextAnnotation,
+  positionInSession,
+  settingsEnv,
+  sidebarGroups,
+  sidebarStrings,
+  type LinesView,
+  type Session,
+  type SidebarState,
+  type WebviewMessage,
+} from "./logic";
+import { Sidebar } from "./sidebar";
+import type { Annotation, Prompt, Resolved, Status } from "./types";
 
-const ENABLED_COMMANDS = ["vergil.approve", "vergil.unapprove", "vergil.next", "vergil.goToSymbol", "vergil.detail"];
-
+const t = vscode.l10n.t;
+const ENABLED_COMMANDS = ["vergil.approve", "vergil.unapprove", "vergil.next", "vergil.goToSymbol", "vergil.detail", "vergil.lines"];
 
 function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): (...a: A) => void {
-  let t: NodeJS.Timeout | undefined;
+  let timer: NodeJS.Timeout | undefined;
   return (...a: A) => {
-    clearTimeout(t);
-    t = setTimeout(() => fn(...a), ms);
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...a), ms);
   };
 }
 
@@ -21,18 +35,29 @@ function toVsRange(r: { startLine: number; endLine: number }): vscode.Range {
   return new vscode.Range(r.startLine - 1, 0, r.endLine - 1, Number.MAX_SAFE_INTEGER);
 }
 
-type Node = { kind: "session"; session: Session; latest: boolean } | { kind: "annotation"; annotation: Annotation };
+function message(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
-class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
+/** Line-by-line mode of the sidebar. */
+interface LinesMode {
+  id: string;
+  index: number;
+  loading: boolean;
+  error?: string;
+}
+
+class Vergil implements vscode.CodeLensProvider {
   private annotations = new Map<string, Annotation>();
+  private prompts: Prompt[] = [];
   private sessions: Session[] = [];
   /** Resolved positions per project-relative file. */
   private resolved = new Map<string, Map<string, Resolved>>();
   private threads = new Map<string, vscode.CommentThread>();
   private currentId: string | undefined;
+  private lines: LinesMode | undefined;
+  readonly sidebar: Sidebar;
 
-  private readonly treeChanged = new vscode.EventEmitter<Node | undefined>();
-  readonly onDidChangeTreeData = this.treeChanged.event;
   private readonly lensesChanged = new vscode.EventEmitter<void>();
   readonly onDidChangeCodeLenses = this.lensesChanged.event;
 
@@ -55,6 +80,14 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
     overviewRulerColor: new vscode.ThemeColor("vergil.stale"),
     overviewRulerLane: vscode.OverviewRulerLane.Left,
   });
+  /** The lines of the current line-by-line step. */
+  private readonly stepDeco = vscode.window.createTextEditorDecorationType({
+    isWholeLine: true,
+    backgroundColor: new vscode.ThemeColor("vergil.stepBackground"),
+    borderStyle: "solid",
+    borderWidth: "0 0 0 3px",
+    borderColor: new vscode.ThemeColor("vergil.accent"),
+  });
 
   constructor(
     private readonly root: string,
@@ -63,6 +96,7 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
     private readonly log: vscode.OutputChannel,
   ) {
     this.status.command = "vergil.next";
+    this.sidebar = new Sidebar(extensionUri, (m) => void this.onSidebar(m));
   }
 
   // ---- data -------------------------------------------------------------
@@ -78,13 +112,18 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
     return vscode.Uri.file(path.join(this.root, ...rel.split("/")));
   }
 
+  private regroup(): void {
+    this.sessions = groupSessions([...this.annotations.values()], this.prompts);
+  }
+
   async refreshAll(): Promise<void> {
     try {
-      const list = await this.backend.list();
+      const [list, prompts] = await Promise.all([this.backend.list(), this.backend.prompts().catch(() => [] as Prompt[])]);
       this.annotations = new Map(list.map((a) => [a.id, a]));
-      this.sessions = groupSessions(list);
+      this.prompts = prompts;
+      this.regroup();
     } catch (e) {
-      this.log.appendLine(`list failed: ${(e as Error).message}`);
+      this.log.appendLine(`list failed: ${message(e)}`);
       return;
     }
     for (const [id, thread] of this.threads) {
@@ -93,11 +132,11 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
         this.threads.delete(id);
       }
     }
+    if (this.lines && !this.annotations.has(this.lines.id)) this.lines = undefined;
     const docs = new Set(vscode.window.visibleTextEditors.map((e) => e.document));
     for (const doc of vscode.workspace.textDocuments) docs.add(doc);
     await Promise.all([...docs].map((d) => this.resolveDocument(d)));
-    this.treeChanged.fire(undefined);
-    this.updateStatus();
+    this.updateViews();
   }
 
   async resolveDocument(doc: vscode.TextDocument): Promise<void> {
@@ -112,10 +151,15 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
       const res = await this.backend.resolve(rel, doc.getText());
       this.resolved.set(rel, new Map(res.map((r) => [r.id, r])));
     } catch (e) {
-      this.log.appendLine(`resolve ${rel} failed: ${(e as Error).message}`);
+      this.log.appendLine(`resolve ${rel} failed: ${message(e)}`);
       return;
     }
     this.render(rel, doc);
+    if (this.lines && this.annotations.get(this.lines.id)?.anchor.file === rel) this.updateViews();
+  }
+
+  private resolvedOf(a: Annotation): Resolved | undefined {
+    return this.resolved.get(a.anchor.file)?.get(a.id);
   }
 
   // ---- rendering --------------------------------------------------------
@@ -148,10 +192,17 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
 
   private syncThread(a: Annotation, r: Resolved, uri: vscode.Uri): void {
     const body = new vscode.MarkdownString(
-      explanationMarkdown(a, { state: r.state, range: r.range, position: positionInSession(this.sessions, a.id) }),
+      explanationMarkdown(a, {
+        state: r.state,
+        range: r.range,
+        position: positionInSession(this.sessions, a.id),
+        detailStale: r.detailStale,
+        t,
+      }),
       true,
     );
     body.isTrusted = { enabledCommands: ENABLED_COMMANDS };
+    body.supportHtml = true;
     const comment: vscode.Comment = {
       body,
       mode: vscode.CommentMode.Preview,
@@ -171,7 +222,41 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
       thread.range = range;
       thread.comments = [comment];
     }
-    thread.label = a.status === "approved" ? "Vergil \u00b7 approved" : "Vergil";
+    thread.label = a.status === "approved" ? t("Vergil \u00b7 approved") : "Vergil";
+  }
+
+  private updateViews(): void {
+    this.updateStatus();
+    this.sidebar.update(this.sidebarState());
+    this.highlightStep();
+  }
+
+  private sidebarState(): SidebarState {
+    const groups = sidebarGroups(this.sessions, (a) => this.resolvedOf(a), this.currentId, t);
+    const state: SidebarState = { mode: "list", current: groups[0], earlier: groups.slice(1), strings: sidebarStrings(t) };
+    const v = this.linesView();
+    if (v) {
+      state.mode = "lines";
+      state.lines = v;
+    }
+    return state;
+  }
+
+  private linesView(): LinesView | undefined {
+    const m = this.lines;
+    const a = m && this.annotations.get(m.id);
+    if (!m || !a) return undefined;
+    const r = this.resolvedOf(a);
+    const steps = lineSteps(a, (r?.range ?? a.anchor.range).startLine);
+    return {
+      id: a.id,
+      symbol: a.anchor.symbol || a.anchor.file,
+      steps,
+      index: Math.min(m.index, Math.max(steps.length - 1, 0)),
+      loading: m.loading,
+      error: m.error,
+      stale: !!r?.detailStale,
+    };
   }
 
   private updateStatus(): void {
@@ -181,8 +266,13 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
       return;
     }
     const open = latest.annotations.filter((a) => a.status !== "approved").length;
-    this.status.text = open ? `$(eye) Vergil \u00b7 ${open} to approve` : "$(pass) Vergil \u00b7 all approved";
-    this.status.tooltip = "Go to the next explanation to read";
+    this.status.text =
+      open === 0
+        ? `$(pass) ${t("Vergil \u00b7 all approved")}`
+        : open === 1
+          ? `$(eye) ${t("Vergil \u00b7 1 change to approve")}`
+          : `$(eye) ${t("Vergil \u00b7 {0} changes to approve", open)}`;
+    this.status.tooltip = t("Go to the next explanation to read");
     this.status.show();
   }
 
@@ -199,52 +289,84 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
       const at = new vscode.Range(r.range.startLine - 1, 0, r.range.startLine - 1, 0);
       const title =
         r.state === "changed"
-          ? "$(warning) Vergil: code changed since the explanation"
+          ? `$(warning) ${t("Vergil: code changed since the explanation")}`
           : a.status === "approved"
-            ? "$(pass-filled) Vergil: approved"
-            : "Vergil: explanation ready";
+            ? `$(pass-filled) ${t("Vergil: approved")}`
+            : t("Vergil: explanation ready");
       lenses.push(new vscode.CodeLens(at, { title, command: "vergil.toggle", arguments: [a.id] }));
-      if (a.status !== "approved") lenses.push(new vscode.CodeLens(at, { title: "Approve", command: "vergil.approve", arguments: [a.id] }));
+      if (a.kind !== "removed") lenses.push(new vscode.CodeLens(at, { title: t("Line by line"), command: "vergil.lines", arguments: [a.id] }));
+      if (a.status !== "approved") lenses.push(new vscode.CodeLens(at, { title: t("Approve"), command: "vergil.approve", arguments: [a.id] }));
     }
     return lenses;
   }
 
-  // ---- tree -------------------------------------------------------------
+  // ---- sidebar ----------------------------------------------------------
 
-  getChildren(node?: Node): Node[] {
-    if (!node) return this.sessions.map((session, i) => ({ kind: "session", session, latest: i === 0 }));
-    if (node.kind === "session") return node.session.annotations.map((annotation) => ({ kind: "annotation", annotation }));
-    return [];
+  private async onSidebar(m: WebviewMessage): Promise<void> {
+    switch (m.type) {
+      case "reveal":
+        this.lines = undefined;
+        return this.reveal(m.id);
+      case "approve":
+        return this.setStatus(m.id, "approved");
+      case "lines":
+        return this.openLines(m.id);
+      case "regenerate":
+        return this.openLines(m.id, true);
+      case "step":
+        return this.step(m.index);
+      case "list":
+        this.lines = undefined;
+        this.updateViews();
+        return;
+    }
   }
 
-  getTreeItem(node: Node): vscode.TreeItem {
-    if (node.kind === "session") {
-      const p = progress(node.session);
-      const label = node.latest ? "Current session" : `Session of ${new Date(node.session.startedAt).toLocaleString()}`;
-      const item = new vscode.TreeItem(
-        label,
-        node.latest ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed,
-      );
-      item.description = `${p.approved} of ${p.total} approved`;
-      item.id = `session:${node.session.id}`;
-      return item;
+  /** Opens the line-by-line mode, generating the detail first when needed. */
+  async openLines(id: string, regenerate = false): Promise<void> {
+    const a = this.annotations.get(id);
+    if (!a) return;
+    await this.reveal(id);
+    const need = regenerate || !a.lineByLine?.length;
+    this.lines = { id, index: 0, loading: need };
+    this.sidebar.show();
+    this.updateViews();
+    if (!need) return;
+    try {
+      const updated = await this.backend.detail(id);
+      this.annotations.set(id, updated);
+      this.regroup();
+      if (this.lines?.id === id) this.lines = { id, index: 0, loading: false };
+      const doc = vscode.workspace.textDocuments.find((d) => this.relPath(d.uri) === updated.anchor.file);
+      if (doc) await this.resolveDocument(doc);
+    } catch (err) {
+      this.log.appendLine(`detail ${id}: ${message(err)}`);
+      if (this.lines?.id === id) this.lines = { id, index: 0, loading: false, error: message(err) };
     }
-    const a = node.annotation;
-    const r = this.resolved.get(a.anchor.file)?.get(a.id);
-    const item = new vscode.TreeItem(a.anchor.symbol ?? a.anchor.file);
-    item.id = a.id;
-    const statusText = r && r.state !== "aligned" ? "not aligned" : { pending: "to read", read: "read", approved: "approved" }[a.status];
-    item.description = `${path.posix.basename(a.anchor.file)} \u00b7 ${a.kind} \u00b7 ${statusText}`;
-    item.tooltip = new vscode.MarkdownString(`**${a.anchor.file}**\n\n${escapeMd(a.summary ?? a.why ?? "")}`);
-    item.iconPath =
-      r && r.state !== "aligned"
-        ? new vscode.ThemeIcon("warning", new vscode.ThemeColor("vergil.stale"))
-        : a.status === "approved"
-          ? new vscode.ThemeIcon("pass-filled", new vscode.ThemeColor("vergil.approved"))
-          : new vscode.ThemeIcon(a.status === "read" ? "circle-large-outline" : "circle-outline", new vscode.ThemeColor("vergil.accent"));
-    item.contextValue = a.status === "approved" ? "annotation.approved" : "annotation.open";
-    item.command = { command: "vergil.reveal", title: "Show Explanation", arguments: [a.id] };
-    return item;
+    this.updateViews();
+  }
+
+  private step(index: number): void {
+    const v = this.linesView();
+    if (!this.lines || !v || v.steps.length === 0) return;
+    this.lines.index = Math.max(0, Math.min(index, v.steps.length - 1));
+    this.updateViews();
+  }
+
+  /** Highlights the lines of the current step in the editor and scrolls to them. */
+  private highlightStep(): void {
+    const v = this.linesView();
+    const a = v && this.annotations.get(v.id);
+    const st = v?.steps[v.index];
+    for (const editor of vscode.window.visibleTextEditors) {
+      if (!a || !v || v.loading || !st || this.relPath(editor.document.uri) !== a.anchor.file) {
+        editor.setDecorations(this.stepDeco, []);
+        continue;
+      }
+      const range = toVsRange({ startLine: st.range[0], endLine: st.range[1] });
+      editor.setDecorations(this.stepDeco, [range]);
+      editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    }
   }
 
   // ---- commands ---------------------------------------------------------
@@ -261,16 +383,15 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
     try {
       const updated = await this.backend.setStatus(id, status);
       this.annotations.set(id, updated);
-      this.sessions = groupSessions([...this.annotations.values()]);
+      this.regroup();
     } catch (e) {
-      void vscode.window.showErrorMessage(`Vergil: could not update the explanation (${(e as Error).message})`);
+      void vscode.window.showErrorMessage(t("Vergil: could not update the explanation ({0})", message(e)));
       return;
     }
     const a = this.annotations.get(id);
     const doc = a && vscode.workspace.textDocuments.find((d) => this.relPath(d.uri) === a.anchor.file);
     if (a && doc) this.render(a.anchor.file, doc);
-    this.treeChanged.fire(undefined);
-    this.updateStatus();
+    this.updateViews();
   }
 
   async reveal(id: string): Promise<void> {
@@ -278,7 +399,7 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
     if (!a) return;
     const file = this.absUri(a.anchor.file);
     if (!fs.existsSync(file.fsPath)) {
-      void vscode.window.showWarningMessage(`Vergil: ${a.anchor.file} no longer exists.`);
+      void vscode.window.showWarningMessage(t("Vergil: {0} no longer exists.", a.anchor.file));
       return;
     }
     const doc = await vscode.workspace.openTextDocument(file);
@@ -289,14 +410,16 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
     editor.selection = new vscode.Selection(range.start, range.start);
     editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
     this.setCurrent(id);
-    if (r?.state === "lost") void vscode.window.showWarningMessage("Vergil: the explained code can no longer be found.");
+    if (r?.state === "lost") void vscode.window.showWarningMessage(t("Vergil: the explained code can no longer be found."));
     if (a.status === "pending") await this.setStatus(id, "read");
+    else this.updateViews();
   }
 
   async toggle(id: string): Promise<void> {
     const thread = this.threads.get(id);
     if (thread?.collapsibleState === vscode.CommentThreadCollapsibleState.Expanded) {
       this.setCurrent(undefined);
+      this.updateViews();
       return;
     }
     await this.reveal(id);
@@ -314,37 +437,42 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
     return this.currentId;
   }
 
-  async approve(arg?: unknown): Promise<void> {
+  private requireId(arg: unknown): string | undefined {
     const id = idFrom(arg) ?? this.contextId();
-    if (!id) {
-      void vscode.window.showInformationMessage("Vergil: place the cursor in an explained block, or pick one in the Session view.");
-      return;
-    }
-    await this.setStatus(id, "approved");
+    if (!id) void vscode.window.showInformationMessage(t("Vergil: place the cursor in an explained block, or pick one in the Vergil view."));
+    return id;
   }
 
+  async approve(arg?: unknown): Promise<void> {
+    const id = this.requireId(arg);
+    if (id) await this.setStatus(id, "approved");
+  }
+
+  async lineByLine(arg?: unknown): Promise<void> {
+    const id = this.requireId(arg);
+    if (id) await this.openLines(id);
+  }
+
+  /** Regenerates the summary and line-by-line notes. */
   async detail(arg?: unknown): Promise<void> {
-    const id = idFrom(arg) ?? this.contextId();
-    if (!id) {
-      void vscode.window.showInformationMessage("Vergil: place the cursor in an explained block, or pick one in the Session view.");
-      return;
-    }
+    const id = this.requireId(arg);
+    if (!id) return;
+    if (this.lines?.id === id) return this.openLines(id, true);
     const a = this.annotations.get(id);
-    const name = a?.anchor.symbol ?? a?.anchor.file ?? "block";
+    const name = a?.anchor.symbol || a?.anchor.file || "";
     try {
       await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: `Vergil: explaining ${name} in detail...` },
+        { location: vscode.ProgressLocation.Notification, title: t("Vergil: explaining {0} in detail...", name) },
         () => this.backend.detail(id),
       );
-      this.currentId = id;
       await this.refreshAll();
-      await this.reveal(id);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.log.appendLine(`detail ${id}: ${msg}`);
-      const choice = await vscode.window.showErrorMessage(`Vergil: could not explain ${name}: ${msg}`, "Open Settings", "Show Log");
-      if (choice === "Open Settings") void vscode.commands.executeCommand("workbench.action.openSettings", "vergil.detail");
-      if (choice === "Show Log") this.log.show();
+      this.log.appendLine(`detail ${id}: ${message(err)}`);
+      const settings = t("Open Settings");
+      const showLog = t("Show Log");
+      const choice = await vscode.window.showErrorMessage(t("Vergil: could not explain {0}: {1}", name, message(err)), settings, showLog);
+      if (choice === settings) void vscode.commands.executeCommand("workbench.action.openSettings", "vergil.detail");
+      if (choice === showLog) this.log.show();
     }
   }
 
@@ -356,9 +484,10 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
   async next(arg?: unknown): Promise<void> {
     const a = nextAnnotation(this.sessions, idFrom(arg) ?? this.currentId);
     if (!a) {
-      void vscode.window.showInformationMessage("Vergil: every explanation of this session is approved.");
+      void vscode.window.showInformationMessage(t("Vergil: every explanation of this request is approved."));
       return;
     }
+    this.lines = undefined;
     await this.reveal(a.id);
   }
 
@@ -381,26 +510,25 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
     const found = await vscode.commands.executeCommand<vscode.SymbolInformation[]>("vscode.executeWorkspaceSymbolProvider", name);
     const best = found?.find((s) => s.name === name) ?? found?.[0];
     if (!best) {
-      void vscode.window.showWarningMessage(`Vergil: symbol ${symbol} not found.`);
+      void vscode.window.showWarningMessage(t("Vergil: symbol {0} not found.", symbol));
       return;
     }
     await vscode.window.showTextDocument(best.location.uri, { selection: best.location.range, preview: true });
   }
 
   dispose(): void {
-    for (const t of this.threads.values()) t.dispose();
+    for (const th of this.threads.values()) th.dispose();
     this.comments.dispose();
     this.status.dispose();
     this.openDeco.dispose();
     this.staleDeco.dispose();
+    this.stepDeco.dispose();
   }
 }
 
-/** Commands get either an id (links, lenses) or a tree node (context menus). */
+/** Commands get an annotation id from links, lenses and the sidebar. */
 function idFrom(arg: unknown): string | undefined {
-  if (typeof arg === "string") return arg;
-  if (arg && typeof arg === "object" && "annotation" in arg) return (arg as { annotation: Annotation }).annotation.id;
-  return undefined;
+  return typeof arg === "string" ? arg : undefined;
 }
 
 function pickRoot(): string | undefined {
@@ -418,12 +546,14 @@ export function activate(context: vscode.ExtensionContext): void {
     binary,
     root,
     (l) => log.appendLine(l),
-    (message) => {
+    (msg) => {
+      const settings = t("Open Settings");
+      const showLog = t("Show Log");
       void vscode.window
-        .showErrorMessage(`Vergil: ${message}. Build it with "make backend" or set vergil.backendPath.`, "Open Settings", "Show Log")
+        .showErrorMessage(t('Vergil: {0}. Build it with "make backend" or set vergil.backendPath.', msg), settings, showLog)
         .then((choice) => {
-          if (choice === "Open Settings") void vscode.commands.executeCommand("workbench.action.openSettings", "vergil.backendPath");
-          if (choice === "Show Log") log.show();
+          if (choice === settings) void vscode.commands.executeCommand("workbench.action.openSettings", "vergil.backendPath");
+          if (choice === showLog) log.show();
         });
     },
     () => settingsEnv((key) => vscode.workspace.getConfiguration("vergil").get<string>(key)),
@@ -438,7 +568,7 @@ export function activate(context: vscode.ExtensionContext): void {
     pendingDocs.set(key, setTimeout(() => void vergil.resolveDocument(doc), 300));
   };
 
-  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, ".vergil/annotations/*.json"));
+  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, ".vergil/{annotations,prompts}/*.json"));
   context.subscriptions.push(
     log,
     backend,
@@ -447,7 +577,7 @@ export function activate(context: vscode.ExtensionContext): void {
     watcher.onDidCreate(refresh),
     watcher.onDidChange(refresh),
     watcher.onDidDelete(refresh),
-    vscode.window.registerTreeDataProvider("vergil.session", vergil),
+    vscode.window.registerWebviewViewProvider(Sidebar.viewId, vergil.sidebar, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.languages.registerCodeLensProvider({ scheme: "file" }, vergil),
     vscode.workspace.onDidOpenTextDocument((d) => void vergil.resolveDocument(d)),
     vscode.workspace.onDidChangeTextDocument((e) => resolveSoon(e.document)),
@@ -457,17 +587,18 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("vergil.approve", (arg?: unknown) => vergil.approve(arg)),
     vscode.commands.registerCommand("vergil.unapprove", (arg?: unknown) => vergil.unapprove(arg)),
     vscode.commands.registerCommand("vergil.next", (arg?: unknown) => vergil.next(arg)),
-    vscode.commands.registerCommand("vergil.goToSymbol", (s: string, f: string, l: number) => vergil.goToSymbol(s, f, l)),
+    vscode.commands.registerCommand("vergil.lines", (arg?: unknown) => vergil.lineByLine(arg)),
     vscode.commands.registerCommand("vergil.detail", (arg?: unknown) => vergil.detail(arg)),
+    vscode.commands.registerCommand("vergil.goToSymbol", (s: string, f: string, l: number) => vergil.goToSymbol(s, f, l)),
     vscode.commands.registerCommand("vergil.refresh", () => vergil.refreshAll()),
-    vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration("vergil.language") || e.affectsConfiguration("vergil.detail")) backend.restart();
-    }),
     vscode.commands.registerCommand("vergil.restartBackend", () => {
       backend.restart();
       return vergil.refreshAll();
     }),
-    { dispose: () => pendingDocs.forEach((t) => clearTimeout(t)) },
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("vergil.language") || e.affectsConfiguration("vergil.detail")) backend.restart();
+    }),
+    { dispose: () => pendingDocs.forEach((timer) => clearTimeout(timer)) },
   );
   void vergil.refreshAll();
 }

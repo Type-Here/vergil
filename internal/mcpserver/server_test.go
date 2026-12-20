@@ -133,7 +133,7 @@ func TestAnnotateNewFile(t *testing.T) {
 			t.Errorf("%q: %+v", sym, a)
 		}
 	}
-	if got["g"].Why != "why g" || got["g"].Language != "Italian" {
+	if got["g"].Why != "why g" || got["g"].Language != "Italian" || got["g"].PromptID != "p1" {
 		t.Errorf("why not stored: %+v", got["g"])
 	}
 }

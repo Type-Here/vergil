@@ -21,7 +21,8 @@ var version = "0.1.0-dev"
 
 const usage = `usage:
   vergil mcp   [--root DIR]        run the MCP server on stdio
-  vergil hook  post-tool-use|stop  handle a Claude Code hook event (JSON on stdin)
+  vergil hook  post-tool-use|stop|user-prompt-submit
+                                   handle a Claude Code hook event (JSON on stdin)
   vergil serve [--root DIR]        run the IDE backend (JSON-RPC on stdio)
   vergil version
 `
@@ -69,6 +70,8 @@ func run(args []string) error {
 			return hook.PostToolUse(os.Stdin)
 		case "stop":
 			return hook.Stop(os.Stdin, os.Stdout)
+		case "user-prompt-submit":
+			return hook.UserPromptSubmit(os.Stdin)
 		}
 		return fmt.Errorf("unknown hook event %q", args[1])
 	case "version", "--version":

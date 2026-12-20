@@ -41,6 +41,7 @@ export interface Annotation {
   id: string;
   createdAt: string;
   sessionId?: string;
+  promptId?: string;
   editId?: string;
   editIds?: string[];
   anchor: Anchor;
@@ -59,4 +60,14 @@ export interface Resolved {
   id: string;
   range: Range;
   state: AnchorState;
+  /** The on-demand detail explains a different version of the block. */
+  detailStale?: boolean;
+}
+
+/** A user request, recorded by the UserPromptSubmit hook. */
+export interface Prompt {
+  id: string;
+  sessionId: string;
+  text: string;
+  timestamp: string;
 }

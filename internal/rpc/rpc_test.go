@@ -88,6 +88,20 @@ func TestDetailRunsAsync(t *testing.T) {
 	if len(lines) != 2 || !strings.Contains(lines[0], `"id":2`) || !strings.Contains(lines[1], `"summary":"Explained."`) {
 		t.Fatalf("want setStatus answered first, then detail: %s", out.String())
 	}
+	// The detail matches the code until the block changes.
+	var res bytes.Buffer
+	resolve := func(text string) string {
+		res.Reset()
+		req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 9, "method": "anchors/resolve", "params": map[string]any{"file": "src/a.ts", "text": text}})
+		h.Serve(bytes.NewReader(append(req, '\n')), &res)
+		return res.String()
+	}
+	if out := resolve("x\nfunction f() {\n}\n"); strings.Contains(out, "detailStale") {
+		t.Fatalf("fresh detail flagged stale: %s", out)
+	}
+	if out := resolve("x\nfunction f() {\n  y();\n}\n"); !strings.Contains(out, `"detailStale":true`) {
+		t.Fatalf("changed block not flagged: %s", out)
+	}
 	got, _ := st.Annotation("ann_1")
 	if got.Status != model.StatusApproved || len(got.LineByLine) != 1 || got.LineByLine[0].Lines != [2]int{1, 2} {
 		t.Fatalf("approval lost or notes wrong: %+v", got)

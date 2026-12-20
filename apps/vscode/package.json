@@ -1,7 +1,8 @@
 {
   "name": "vergil",
   "displayName": "Vergil",
-  "description": "Read, understand and approve the code Claude writes, block by block.",
+  "description": "%description%",
+  "l10n": "./l10n",
   "version": "0.1.0",
   "publisher": "type-here",
   "license": "Apache-2.0",
@@ -15,34 +16,24 @@
       "activitybar": [{ "id": "vergil", "title": "Vergil", "icon": "media/vergil.svg" }]
     },
     "views": {
-      "vergil": [{ "id": "vergil.session", "name": "Session" }]
+      "vergil": [{ "type": "webview", "id": "vergil.session", "name": "%view.session%" }]
     },
-    "viewsWelcome": [
-      {
-        "view": "vergil.session",
-        "contents": "No explanations yet.\nStart Claude Code in this folder with the Vergil plugin and the \"vergil:guided\" output style, then ask for a change."
-      }
-    ],
     "commands": [
-      { "command": "vergil.next", "title": "Next Explanation", "category": "Vergil", "icon": "$(arrow-right)" },
-      { "command": "vergil.approve", "title": "Approve Explanation", "category": "Vergil", "icon": "$(check)" },
-      { "command": "vergil.unapprove", "title": "Mark as Not Approved", "category": "Vergil" },
-      { "command": "vergil.detail", "title": "Explain in Detail", "category": "Vergil", "icon": "$(sparkle)" },
-      { "command": "vergil.reveal", "title": "Show Explanation", "category": "Vergil" },
-      { "command": "vergil.toggle", "title": "Toggle Explanation", "category": "Vergil" },
-      { "command": "vergil.goToSymbol", "title": "Go to Symbol", "category": "Vergil" },
-      { "command": "vergil.refresh", "title": "Refresh", "category": "Vergil", "icon": "$(refresh)" },
-      { "command": "vergil.restartBackend", "title": "Restart Backend", "category": "Vergil" }
+      { "command": "vergil.next", "title": "%command.next%", "category": "Vergil", "icon": "$(arrow-right)" },
+      { "command": "vergil.approve", "title": "%command.approve%", "category": "Vergil", "icon": "$(check)" },
+      { "command": "vergil.unapprove", "title": "%command.unapprove%", "category": "Vergil" },
+      { "command": "vergil.lines", "title": "%command.lines%", "category": "Vergil", "icon": "$(list-ordered)" },
+      { "command": "vergil.detail", "title": "%command.detail%", "category": "Vergil", "icon": "$(sparkle)" },
+      { "command": "vergil.reveal", "title": "%command.reveal%", "category": "Vergil" },
+      { "command": "vergil.toggle", "title": "%command.toggle%", "category": "Vergil" },
+      { "command": "vergil.goToSymbol", "title": "%command.goToSymbol%", "category": "Vergil" },
+      { "command": "vergil.refresh", "title": "%command.refresh%", "category": "Vergil", "icon": "$(refresh)" },
+      { "command": "vergil.restartBackend", "title": "%command.restartBackend%", "category": "Vergil" }
     ],
     "menus": {
       "view/title": [
         { "command": "vergil.next", "when": "view == vergil.session", "group": "navigation@1" },
         { "command": "vergil.refresh", "when": "view == vergil.session", "group": "navigation@2" }
-      ],
-      "view/item/context": [
-        { "command": "vergil.approve", "when": "view == vergil.session && viewItem == annotation.open", "group": "inline" },
-        { "command": "vergil.unapprove", "when": "view == vergil.session && viewItem == annotation.approved" },
-        { "command": "vergil.detail", "when": "view == vergil.session && viewItem =~ /^annotation/" }
       ],
       "commandPalette": [
         { "command": "vergil.reveal", "when": "false" },
@@ -57,54 +48,55 @@
         "vergil.backendPath": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Path of the `vergil` binary. Empty: look for `plugin/build/vergil` in the workspace, then for `vergil` on the `PATH`."
+          "markdownDescription": "%config.backendPath%"
         },
         "vergil.language": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Language of the detailed explanations, e.g. `Italian`. Empty: the language Claude was asked to write in (set in the Claude Code plugin with `/config`), else the language of its explanation."
+          "markdownDescription": "%config.language%"
         },
         "vergil.detail.provider": {
           "type": "string",
           "default": "",
           "enum": ["", "claude", "openai", "ollama", "off"],
           "enumDescriptions": [
-            "From the Vergil configuration file, else claude",
-            "Claude Code CLI with your subscription (default model: haiku)",
-            "Any OpenAI-compatible endpoint",
-            "Local Ollama",
-            "Turn detailed explanations off"
+            "%config.detail.provider.default%",
+            "%config.detail.provider.claude%",
+            "%config.detail.provider.openai%",
+            "%config.detail.provider.ollama%",
+            "%config.detail.provider.off%"
           ],
-          "markdownDescription": "Model that writes detailed explanations on demand."
+          "markdownDescription": "%config.detail.provider%"
         },
         "vergil.detail.model": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Model name, e.g. `haiku` (claude) or `qwen2.5-coder` (ollama)."
+          "markdownDescription": "%config.detail.model%"
         },
         "vergil.detail.baseUrl": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Base URL of the OpenAI-compatible endpoint, e.g. `http://localhost:11434/v1`."
+          "markdownDescription": "%config.detail.baseUrl%"
         },
         "vergil.detail.apiKeyEnv": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Name of the environment variable holding the API key (default `OPENAI_API_KEY`). The key itself is never stored in settings."
+          "markdownDescription": "%config.detail.apiKeyEnv%"
         }
       }
     },
     "colors": [
-      { "id": "vergil.accent", "description": "Vergil accent (pending explanations).", "defaults": { "dark": "#E8B04B", "light": "#B7791F", "highContrast": "#E8B04B" } },
-      { "id": "vergil.changedBlockBackground", "description": "Background of a block with an explanation to read.", "defaults": { "dark": "#E8B04B12", "light": "#B7791F14", "highContrast": "#00000000" } },
-      { "id": "vergil.approved", "description": "Approved explanations.", "defaults": { "dark": "#73C991", "light": "#388A34", "highContrast": "#73C991" } },
-      { "id": "vergil.stale", "description": "Explanations whose code changed afterwards.", "defaults": { "dark": "#F0A35C", "light": "#BF8803", "highContrast": "#F0A35C" } }
+      { "id": "vergil.accent", "description": "%color.accent%", "defaults": { "dark": "#E8B04B", "light": "#B7791F", "highContrast": "#E8B04B" } },
+      { "id": "vergil.changedBlockBackground", "description": "%color.changedBlockBackground%", "defaults": { "dark": "#E8B04B12", "light": "#B7791F14", "highContrast": "#00000000" } },
+      { "id": "vergil.approved", "description": "%color.approved%", "defaults": { "dark": "#73C991", "light": "#388A34", "highContrast": "#73C991" } },
+      { "id": "vergil.stale", "description": "%color.stale%", "defaults": { "dark": "#F0A35C", "light": "#BF8803", "highContrast": "#F0A35C" } },
+      { "id": "vergil.stepBackground", "description": "%color.stepBackground%", "defaults": { "dark": "#E8B04B26", "light": "#B7791F26", "highContrast": "#00000000" } }
     ]
   },
   "scripts": {
-    "build": "bun build src/extension.ts --outdir dist --target node --format cjs --external vscode --sourcemap=linked",
+    "build": "bun build src/extension.ts --outdir dist --target node --format cjs --external vscode --sourcemap=linked && bun build src/webview/main.ts --outfile dist/webview.js --target browser --format iife",
     "watch": "bun run build --watch",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && tsc --noEmit -p src/webview",
     "test": "bun test",
     "package": "bun run build && vsce package --no-dependencies"
   },

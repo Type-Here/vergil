@@ -87,8 +87,9 @@ type Annotation struct {
 	ID         string      `json:"id"`
 	CreatedAt  time.Time   `json:"createdAt"`
 	SessionID  string      `json:"sessionId,omitempty"`
-	EditID     string      `json:"editId,omitempty"`  // newest edit explained (kept for older readers)
-	EditIDs    []string    `json:"editIds,omitempty"` // every recorded edit this explanation covers
+	PromptID   string      `json:"promptId,omitempty"` // user request the explained change belongs to
+	EditID     string      `json:"editId,omitempty"`   // newest edit explained (kept for older readers)
+	EditIDs    []string    `json:"editIds,omitempty"`  // every recorded edit this explanation covers
 	Anchor     Anchor      `json:"anchor"`
 	Kind       Kind        `json:"kind"`
 	Summary    string      `json:"summary,omitempty"` // generated on demand by the detail model
@@ -125,3 +126,15 @@ type Edit struct {
 	BeforeHash string    `json:"beforeHash,omitempty"`
 	AfterHash  string    `json:"afterHash,omitempty"`
 }
+
+// Prompt is a user request to the agent, recorded by the UserPromptSubmit
+// hook so the IDE can title a group of changes with what was asked.
+type Prompt struct {
+	ID        string    `json:"id"` // Claude Code's prompt_id
+	SessionID string    `json:"sessionId"`
+	Text      string    `json:"text"` // trimmed, at most PromptTextMax runes
+	Timestamp time.Time `json:"timestamp"`
+}
+
+// PromptTextMax caps the stored request text.
+const PromptTextMax = 500

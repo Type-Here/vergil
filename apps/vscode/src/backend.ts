@@ -2,7 +2,7 @@
 import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
-import type { Annotation, Resolved, Status } from "./types";
+import type { Annotation, Prompt, Resolved, Status } from "./types";
 
 interface Pending {
   resolve: (v: unknown) => void;
@@ -116,6 +116,10 @@ export class Backend {
 
   list(): Promise<Annotation[]> {
     return this.request("annotations/list");
+  }
+
+  prompts(): Promise<Prompt[]> {
+    return this.request("prompts/list");
   }
 
   resolve(file: string, text: string): Promise<Resolved[]> {
