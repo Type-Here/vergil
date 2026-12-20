@@ -23,6 +23,8 @@ VS Code extension  <-- JSON-RPC over stdio -->  vergil serve
 
 Claude only writes the symbol name and the "why": everything that can be computed (line ranges, kind, links to the edits, content hashes) is computed by the backend, which keeps the token cost of explaining a turn to a single tool call.
 
+Symbols are located with tree-sitter for Go, TypeScript/TSX, JavaScript, Python, Java, Rust and C#; other languages fall back to language-agnostic heuristics (also used when vergil is built with `CGO_ENABLED=0`).
+
 Explanations are anchored to the code by content hash, snippet and symbol name, so they follow the code when the file changes and are flagged as "not aligned" when the code they describe was modified afterwards.
 
 Everything except the editor UI lives in one Go binary, `vergil` (`mcp`, `hook`, `serve` subcommands), so the logic is written once and shared by every IDE frontend.
@@ -39,7 +41,7 @@ Everything except the editor UI lives in one Go binary, `vergil` (`mcp`, `hook`,
 
 ## Trying it
 
-Requirements: Go 1.24+, Bun, Claude Code, VS Code.
+Requirements: Go 1.24+, a C compiler (cgo, for the tree-sitter grammars), Bun, Claude Code, VS Code.
 
 ```sh
 make backend          # builds plugin/build/vergil

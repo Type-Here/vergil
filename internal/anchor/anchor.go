@@ -138,7 +138,7 @@ func Locate(text string, a model.Anchor) Result {
 	if start := findSnippet(lines, a.Snippet, a.Range.StartLine); start > 0 {
 		return Result{clamp(model.Range{StartLine: start, EndLine: start + span}, len(lines)), Changed}
 	}
-	if d, ok := FindDecl(lines, a.Symbol, []model.Range{a.Range}); ok {
+	if d, ok := FindDecl(a.File, lines, a.Symbol, []model.Range{a.Range}); ok {
 		return Result{d.Range, Changed}
 	}
 	return Result{clamp(a.Range, len(lines)), Lost}

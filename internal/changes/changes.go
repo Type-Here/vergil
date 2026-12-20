@@ -215,7 +215,7 @@ func Gaps(f *File, anns []model.Annotation) []Gap {
 	var out []Gap
 	for _, r := range patch.Merge(dedupe(open), len(f.Lines)) {
 		g := Gap{File: f.Path, Range: r}
-		if d, ok := anchor.Enclosing(f.Lines, r.StartLine); ok {
+		if d, ok := anchor.Enclosing(f.Path, f.Lines, r.StartLine); ok {
 			g.Symbol = d.Name
 		}
 		out = append(out, g)

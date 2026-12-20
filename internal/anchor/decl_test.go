@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/Type-Here/vergil/internal/model"
+	"github.com/Type-Here/vergil/internal/syntax"
 )
 
 func TestFindDeclAcrossLanguages(t *testing.T) {
@@ -31,7 +32,7 @@ func TestFindDeclAcrossLanguages(t *testing.T) {
 		{"python multi-line def", "def f(\n    a,\n    b,\n):\n    return a\nx = 1\n", "f", model.Range{StartLine: 1, EndLine: 5}},
 	}
 	for _, c := range cases {
-		d, ok := FindDecl(Lines(c.src), c.symbol, nil)
+		d, ok := FindDecl("", Lines(c.src), c.symbol, nil)
 		if !ok || d.Range != c.want {
 			t.Errorf("%s: got %+v %v, want %+v", c.name, d.Range, ok, c.want)
 		}
@@ -40,28 +41,28 @@ func TestFindDeclAcrossLanguages(t *testing.T) {
 
 func TestFindDeclSkipsCallsAndPrefersEditedAndParent(t *testing.T) {
 	src := "function apply(x) {\n  return x;\n}\nfunction main() {\n  apply(1);\n  if (apply(2)) {\n  }\n}\n"
-	d, ok := FindDecl(Lines(src), "apply", []model.Range{{StartLine: 5, EndLine: 5}})
+	d, ok := FindDecl("", Lines(src), "apply", []model.Range{{StartLine: 5, EndLine: 5}})
 	if !ok || d.Range.StartLine != 1 {
 		t.Fatalf("calls must not count as declarations: %+v", d)
 	}
 	two := "class A {\n  run() {\n  }\n}\nclass B {\n  run() {\n  }\n}\n"
-	if d, _ := FindDecl(Lines(two), "B.run", nil); d.Range.StartLine != 6 {
+	if d, _ := FindDecl("", Lines(two), "B.run", nil); d.Range.StartLine != 6 {
 		t.Fatalf("parent B: %+v", d)
 	}
-	if d, _ := FindDecl(Lines(two), "run", []model.Range{{StartLine: 7, EndLine: 7}}); d.Range.StartLine != 6 {
+	if d, _ := FindDecl("", Lines(two), "run", []model.Range{{StartLine: 7, EndLine: 7}}); d.Range.StartLine != 6 {
 		t.Fatalf("edited block: %+v", d)
 	}
-	if _, ok := FindDecl(Lines(two), "missing", nil); ok {
+	if _, ok := FindDecl("", Lines(two), "missing", nil); ok {
 		t.Fatal("missing symbol found")
 	}
 }
 
 func TestEnclosing(t *testing.T) {
-	d, ok := Enclosing(Lines(src), 5)
+	d, ok := Enclosing("", Lines(src), 5)
 	if !ok || d.Name != "applyDiscount" {
 		t.Fatalf("got %+v", d)
 	}
-	if d, ok := Enclosing(Lines(src), 1); ok {
+	if d, ok := Enclosing("", Lines(src), 1); ok {
 		t.Fatalf("import line has no enclosing decl, got %+v", d)
 	}
 }
@@ -76,5 +77,27 @@ func TestSplitSymbol(t *testing.T) {
 		if p, n := SplitSymbol(in); p != want[0] || n != want[1] {
 			t.Errorf("%s: got %q %q", in, p, n)
 		}
+	}
+}
+
+func TestFindDeclUsesParserWhenAvailable(t *testing.T) {
+	if !syntax.Supported("a.go") {
+		t.Skip("built without cgo")
+	}
+	src := Lines("package p\n\nfunc (a A) Run() {\n}\n\nfunc (b *B) Run() {\n\tb.n++\n}\n")
+	// Go methods live outside their type's block: only the parser knows the receiver.
+	if d, ok := FindDecl("p.go", src, "B.Run", nil); !ok || d.Range != (model.Range{StartLine: 6, EndLine: 8}) {
+		t.Fatalf("B.Run: %+v %v", d, ok)
+	}
+	if d, ok := FindDecl("p.go", src, "A.Run", []model.Range{{StartLine: 7, EndLine: 7}}); !ok || d.Range.StartLine != 3 {
+		t.Fatalf("parent beats edited lines: %+v", d)
+	}
+	// A call is never a declaration for the parser.
+	if _, ok := FindDecl("a.ts", Lines("describe(\"x\", () => {\n});\n"), "describe", nil); ok {
+		t.Fatal("call taken as declaration")
+	}
+	// Fragments with syntax errors fall back to the heuristics.
+	if d, ok := FindDecl("a.ts", Lines("function f(a) {\n  return a;\n"), "f", nil); !ok || d.Range.StartLine != 1 {
+		t.Fatalf("fragment: %+v %v", d, ok)
 	}
 }

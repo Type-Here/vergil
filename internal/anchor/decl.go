@@ -5,11 +5,13 @@ import (
 	"strings"
 
 	"github.com/Type-Here/vergil/internal/model"
+	"github.com/Type-Here/vergil/internal/syntax"
 )
 
-// Language-agnostic heuristics to find declarations and where they end.
-// They cover brace languages (Go, TS/JS, Java, C#, Rust, C/C++...) and
-// indentation languages (Python). Tree-sitter can replace them later.
+// Declarations are found with tree-sitter (package syntax) for the bundled
+// languages. The language-agnostic heuristics below are the fallback for
+// every other language: they cover brace languages (C/C++, Kotlin, Swift,
+// PHP...) and indentation languages, not those closed by "end" (Ruby, Lua).
 
 const maxBlockScan = 5000
 
@@ -103,11 +105,61 @@ func declAt(lines []string, n int) (Decl, bool) {
 	return Decl{Name: name, Range: model.Range{StartLine: n, EndLine: end}}, true
 }
 
-// FindDecl finds the declaration of symbol in lines. Among several
+// FindDecl finds the declaration of symbol in a file: with the bundled
+// tree-sitter grammar when path has one, else (or when a file with syntax
+// errors yields no match) with the heuristics below. Among several
+// candidates it prefers one nested in the symbol's parent, then one
+// overlapping a preferred range (the edited lines), then the nearest.
+func FindDecl(path string, lines []string, symbol string, prefer []model.Range) (Decl, bool) {
+	if o, ok := syntax.Parse(path, strings.Join(lines, "\n")); ok {
+		if d, found := pickDecl(o.Decls, symbol, prefer); found {
+			return d, true
+		}
+		if !o.HasError {
+			return Decl{}, false
+		}
+	}
+	return findDeclHeuristic(lines, symbol, prefer)
+}
+
+func pickDecl(decls []syntax.Decl, symbol string, prefer []model.Range) (Decl, bool) {
+	parent, name := SplitSymbol(symbol)
+	near := 1
+	if len(prefer) > 0 {
+		near = prefer[0].StartLine
+	}
+	var best Decl
+	found, bestScore, bestDist := false, 0, 0
+	for _, d := range decls {
+		if d.Name != name {
+			continue
+		}
+		s := 0
+		for _, p := range d.Parents {
+			if parent != "" && p == parent {
+				s += 2
+				break
+			}
+		}
+		for _, p := range prefer {
+			if p.Overlaps(d.Range) {
+				s++
+				break
+			}
+		}
+		dist := abs(d.Range.StartLine - near)
+		if !found || s > bestScore || (s == bestScore && dist < bestDist) {
+			best, found, bestScore, bestDist = Decl{Name: d.Name, Range: d.Range}, true, s, dist
+		}
+	}
+	return best, found
+}
+
+// findDeclHeuristic finds the declaration of symbol in lines. Among several
 // candidates it prefers one inside the parent's block (e.g. the class),
 // then one whose block overlaps a preferred range (the edited lines), then
 // the one nearest to the first preferred range.
-func FindDecl(lines []string, symbol string, prefer []model.Range) (Decl, bool) {
+func findDeclHeuristic(lines []string, symbol string, prefer []model.Range) (Decl, bool) {
 	parent, name := SplitSymbol(symbol)
 	if name == "" || !regexp.MustCompile(`^[A-Za-z_$][\w$]*$`).MatchString(name) {
 		return Decl{}, false
@@ -160,8 +212,24 @@ func FindDecl(lines []string, symbol string, prefer []model.Range) (Decl, bool) 
 	return best, found
 }
 
-// Enclosing returns the innermost declaration whose block contains line.
-func Enclosing(lines []string, line int) (Decl, bool) {
+// Enclosing returns the innermost declaration whose block contains line,
+// with the parser when the language has a bundled grammar.
+func Enclosing(path string, lines []string, line int) (Decl, bool) {
+	if o, ok := syntax.Parse(path, strings.Join(lines, "\n")); ok && !o.HasError {
+		var best Decl
+		found := false
+		for _, d := range o.Decls {
+			if d.Range.StartLine <= line && line <= d.Range.EndLine &&
+				(!found || d.Range.EndLine-d.Range.StartLine <= best.Range.EndLine-best.Range.StartLine) {
+				best, found = Decl{Name: d.Name, Range: d.Range}, true
+			}
+		}
+		return best, found
+	}
+	return enclosingHeuristic(lines, line)
+}
+
+func enclosingHeuristic(lines []string, line int) (Decl, bool) {
 	for n := line; n >= 1 && line-n < maxBlockScan; n-- {
 		if d, ok := declAt(lines, n); ok && d.Range.EndLine >= line {
 			return d, true

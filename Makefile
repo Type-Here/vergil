@@ -1,4 +1,4 @@
-# Vergil developer tasks. Requires Go and Bun.
+# Vergil developer tasks. Requires Go, a C compiler (cgo: tree-sitter) and Bun.
 .PHONY: all backend test vscode vscode-package check clean
 
 all: backend vscode

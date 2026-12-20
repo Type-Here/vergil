@@ -97,7 +97,7 @@ func (c *call) named(rel string, f *changes.File, b BlockInput) (resolved, error
 		added = append(added, ch.Added...)
 	}
 	prefer := patch.Merge(touched, len(f.Lines))
-	if d, ok := anchor.FindDecl(f.Lines, b.Symbol, prefer); ok && f.Exists {
+	if d, ok := anchor.FindDecl(rel, f.Lines, b.Symbol, prefer); ok && f.Exists {
 		kind := model.KindModified
 		if contains(added, d.Range.StartLine) && !c.removedDecl(f, b.Symbol) {
 			kind = model.KindAdded
@@ -112,7 +112,7 @@ func (c *call) named(rel string, f *changes.File, b BlockInput) (resolved, error
 	for i := len(f.Changes) - 1; i >= 0; i-- {
 		ch := f.Changes[i]
 		for _, rm := range ch.Removed {
-			if d, ok := anchor.FindDecl(rm.Lines, b.Symbol, nil); ok {
+			if d, ok := anchor.FindDecl(rel, rm.Lines, b.Symbol, nil); ok {
 				r := model.Range{StartLine: rm.At, EndLine: rm.At}
 				a := c.newAnnotation(rel, b.Symbol, b.Why, model.KindRemoved, r, f)
 				a.Anchor.Snippet = anchor.Snippet(rm.Lines[d.Range.StartLine-1 : d.Range.EndLine])
@@ -133,7 +133,7 @@ func (c *call) named(rel string, f *changes.File, b BlockInput) (resolved, error
 func (c *call) removedDecl(f *changes.File, symbol string) bool {
 	for _, ch := range f.Changes {
 		for _, rm := range ch.Removed {
-			if _, ok := anchor.FindDecl(rm.Lines, symbol, nil); ok {
+			if _, ok := anchor.FindDecl(f.Path, rm.Lines, symbol, nil); ok {
 				return true
 			}
 		}
