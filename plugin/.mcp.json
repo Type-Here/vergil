@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "vergil": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/build/vergil",
+      "args": ["mcp"],
+      "env": { "VERGIL_PROJECT_DIR": "${CLAUDE_PROJECT_DIR}" }
+    }
+  }
+}

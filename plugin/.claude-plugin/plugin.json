@@ -1,0 +1,9 @@
+{
+  "name": "vergil",
+  "version": "0.1.0",
+  "description": "Explains the code Claude writes, block by block, so you can read and approve every change in your IDE.",
+  "author": { "name": "Type-Here" },
+  "repository": "https://github.com/Type-Here/vergil",
+  "license": "Apache-2.0",
+  "keywords": ["explanations", "code-review", "learning", "ide"]
+}
