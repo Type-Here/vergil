@@ -1,0 +1,5 @@
+{
+  "name": "vergil-probe",
+  "version": "0.0.1",
+  "description": "Phase 0 spike: measures how often Claude calls a fake annotate MCP tool after editing files"
+}
