@@ -3,10 +3,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { Backend, findBackend } from "./backend";
-import { escapeMd, explanationMarkdown, groupSessions, nextAnnotation, positionInSession, progress, type Session } from "./logic";
+import { escapeMd, explanationMarkdown, groupSessions, settingsEnv, nextAnnotation, positionInSession, progress, type Session } from "./logic";
 import type { Annotation, Resolved, Status } from "./types";
 
-const ENABLED_COMMANDS = ["vergil.approve", "vergil.unapprove", "vergil.next", "vergil.goToSymbol"];
+const ENABLED_COMMANDS = ["vergil.approve", "vergil.unapprove", "vergil.next", "vergil.goToSymbol", "vergil.detail"];
+
 
 function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): (...a: A) => void {
   let t: NodeJS.Timeout | undefined;
@@ -322,6 +323,31 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
     await this.setStatus(id, "approved");
   }
 
+  async detail(arg?: unknown): Promise<void> {
+    const id = idFrom(arg) ?? this.contextId();
+    if (!id) {
+      void vscode.window.showInformationMessage("Vergil: place the cursor in an explained block, or pick one in the Session view.");
+      return;
+    }
+    const a = this.annotations.get(id);
+    const name = a?.anchor.symbol ?? a?.anchor.file ?? "block";
+    try {
+      await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: `Vergil: explaining ${name} in detail...` },
+        () => this.backend.detail(id),
+      );
+      this.currentId = id;
+      await this.refreshAll();
+      await this.reveal(id);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.log.appendLine(`detail ${id}: ${msg}`);
+      const choice = await vscode.window.showErrorMessage(`Vergil: could not explain ${name}: ${msg}`, "Open Settings", "Show Log");
+      if (choice === "Open Settings") void vscode.commands.executeCommand("workbench.action.openSettings", "vergil.detail");
+      if (choice === "Show Log") this.log.show();
+    }
+  }
+
   async unapprove(arg?: unknown): Promise<void> {
     const id = idFrom(arg) ?? this.contextId();
     if (id) await this.setStatus(id, "read");
@@ -388,14 +414,20 @@ export function activate(context: vscode.ExtensionContext): void {
   if (!root) return;
   const log = vscode.window.createOutputChannel("Vergil");
   const binary = findBackend(vscode.workspace.getConfiguration("vergil").get<string>("backendPath", ""), root, context.extensionPath);
-  const backend = new Backend(binary, root, (l) => log.appendLine(l), (message) => {
-    void vscode.window
-      .showErrorMessage(`Vergil: ${message}. Build it with "make backend" or set vergil.backendPath.`, "Open Settings", "Show Log")
-      .then((choice) => {
-        if (choice === "Open Settings") void vscode.commands.executeCommand("workbench.action.openSettings", "vergil.backendPath");
-        if (choice === "Show Log") log.show();
-      });
-  });
+  const backend = new Backend(
+    binary,
+    root,
+    (l) => log.appendLine(l),
+    (message) => {
+      void vscode.window
+        .showErrorMessage(`Vergil: ${message}. Build it with "make backend" or set vergil.backendPath.`, "Open Settings", "Show Log")
+        .then((choice) => {
+          if (choice === "Open Settings") void vscode.commands.executeCommand("workbench.action.openSettings", "vergil.backendPath");
+          if (choice === "Show Log") log.show();
+        });
+    },
+    () => settingsEnv((key) => vscode.workspace.getConfiguration("vergil").get<string>(key)),
+  );
   const vergil = new Vergil(root, backend, context.extensionUri, log);
 
   const refresh = debounce(() => void vergil.refreshAll(), 150);
@@ -426,7 +458,11 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("vergil.unapprove", (arg?: unknown) => vergil.unapprove(arg)),
     vscode.commands.registerCommand("vergil.next", (arg?: unknown) => vergil.next(arg)),
     vscode.commands.registerCommand("vergil.goToSymbol", (s: string, f: string, l: number) => vergil.goToSymbol(s, f, l)),
+    vscode.commands.registerCommand("vergil.detail", (arg?: unknown) => vergil.detail(arg)),
     vscode.commands.registerCommand("vergil.refresh", () => vergil.refreshAll()),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("vergil.language") || e.affectsConfiguration("vergil.detail")) backend.restart();
+    }),
     vscode.commands.registerCommand("vergil.restartBackend", () => {
       backend.restart();
       return vergil.refreshAll();

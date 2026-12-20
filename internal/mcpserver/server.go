@@ -11,6 +11,7 @@ import (
 
 	"github.com/Type-Here/vergil/internal/anchor"
 	"github.com/Type-Here/vergil/internal/changes"
+	"github.com/Type-Here/vergil/internal/config"
 	"github.com/Type-Here/vergil/internal/model"
 	"github.com/Type-Here/vergil/internal/patch"
 	"github.com/Type-Here/vergil/internal/store"
@@ -33,8 +34,9 @@ type AnnotateInput struct {
 
 // Server holds the project store.
 type Server struct {
-	Store *store.Store
-	Now   func() time.Time
+	Store    *store.Store
+	Now      func() time.Time
+	Language string // language the why is requested in; empty: the user's
 }
 
 // resolved is a block turned into one or more annotations.
@@ -62,7 +64,7 @@ func (c *call) file(rel string) (*changes.File, error) {
 func (c *call) newAnnotation(rel, symbol, why string, kind model.Kind, r model.Range, f *changes.File) model.Annotation {
 	a := model.Annotation{
 		ID: store.NewID("ann_"), CreatedAt: c.now.UTC(), SessionID: c.turn.SessionID, Kind: kind,
-		Why: why, Status: model.StatusPending,
+		Why: why, Status: model.StatusPending, Language: c.s.Language,
 		Anchor: model.Anchor{File: rel, Symbol: symbol, Range: r},
 	}
 	if kind != model.KindRemoved {
@@ -313,10 +315,22 @@ const annotateDescription = "Record why you made the code changes of this turn, 
 	"Call it once per turn, after your last edit and before your final reply, with one block per function, method or type " +
 	"you added, modified or removed. Lines, kind and links to the edits are computed for you."
 
+// Instructions are sent to the agent when it connects. They carry the
+// settings that change what the agent writes, such as the language.
+func Instructions(language string) string {
+	lang := "the language the user writes to you in"
+	if language != "" {
+		lang = language
+	}
+	return "Vergil shows the user why each code change was made, next to the code in their IDE. " +
+		"In every turn where you edit code, call annotate once, after your last edit and before your final reply. " +
+		"Write every why in " + lang + "."
+}
+
 // New builds the MCP server.
-func New(st *store.Store) *mcp.Server {
-	srv := &Server{Store: st, Now: time.Now}
-	m := mcp.NewServer(&mcp.Implementation{Name: "vergil", Version: Version}, nil)
+func New(st *store.Store, cfg config.Config) *mcp.Server {
+	srv := &Server{Store: st, Now: time.Now, Language: cfg.Language}
+	m := mcp.NewServer(&mcp.Implementation{Name: "vergil", Version: Version}, &mcp.ServerOptions{Instructions: Instructions(cfg.Language)})
 	mcp.AddTool(m, &mcp.Tool{Name: "annotate", Description: annotateDescription}, srv.Annotate)
 	return m
 }

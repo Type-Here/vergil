@@ -10,13 +10,17 @@ package rpc
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/Type-Here/vergil/internal/anchor"
+	"github.com/Type-Here/vergil/internal/config"
+	"github.com/Type-Here/vergil/internal/detail"
 	"github.com/Type-Here/vergil/internal/model"
 	"github.com/Type-Here/vergil/internal/store"
 )
@@ -56,6 +60,32 @@ type Resolved struct {
 
 type Handler struct {
 	Store *store.Store
+	// NewProvider builds the detail model; nil means detail.NewProvider.
+	NewProvider func(config.Detail) (detail.Provider, error)
+}
+
+// slow methods run in their own goroutine so they do not hold up the others.
+var slow = map[string]bool{"annotations/detail": true}
+
+const detailTimeout = 3 * time.Minute
+
+func (h *Handler) explain(id string) (model.Annotation, error) {
+	cfg, err := config.Load(h.Store.Root) // read on every call: edits apply without a restart
+	if err != nil {
+		return model.Annotation{}, err
+	}
+	newProvider := h.NewProvider
+	if newProvider == nil {
+		newProvider = detail.NewProvider
+	}
+	p, err := newProvider(cfg.Detail)
+	if err != nil {
+		return model.Annotation{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), detailTimeout)
+	defer cancel()
+	e := &detail.Explainer{Store: h.Store, Provider: p, Language: cfg.Language, Now: time.Now}
+	return e.Explain(ctx, id)
 }
 
 type resolveParams struct {
@@ -96,6 +126,14 @@ func (h *Handler) call(method string, params json.RawMessage) (any, error) {
 			}
 		}
 		return out, nil
+	case "annotations/detail":
+		var p struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(params, &p) != nil || p.ID == "" {
+			return nil, errInvalidParams
+		}
+		return h.explain(p.ID)
 	case "annotations/setStatus":
 		var p statusParams
 		if json.Unmarshal(params, &p) != nil || p.ID == "" || !p.Status.Valid() {
@@ -120,10 +158,23 @@ func (h *Handler) Serve(r io.Reader, w io.Writer) error {
 		defer mu.Unlock()
 		_ = enc.Encode(resp)
 	}
+	var wg sync.WaitGroup
+	defer wg.Wait() // answer in-flight slow requests before returning
 	for {
 		line, err := in.ReadBytes('\n')
 		if len(line) > 1 {
-			h.handle(line, write)
+			var m struct {
+				Method string `json:"method"`
+			}
+			if json.Unmarshal(line, &m) == nil && slow[m.Method] {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					h.handle(line, write)
+				}()
+			} else {
+				h.handle(line, write)
+			}
 		}
 		if err == io.EOF {
 			return nil

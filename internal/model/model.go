@@ -57,10 +57,19 @@ type Related struct {
 	Relation string `json:"relation"` // e.g. "calls", "uses", "called-by"
 }
 
-// LineNote explains a sub-range of an annotation (generated on demand).
+// LineNote explains some lines of an annotated block (generated on demand).
+// Lines are relative to the block: [1, 1] is its first line, so notes stay
+// valid when the block moves.
 type LineNote struct {
 	Lines [2]int `json:"lines"`
 	Text  string `json:"text"`
+}
+
+// DetailInfo records how the on-demand detail was generated.
+type DetailInfo struct {
+	GeneratedAt time.Time `json:"generatedAt"`
+	Model       string    `json:"model"`       // e.g. "claude:haiku"
+	ContentHash string    `json:"contentHash"` // block the detail explains; differs from the code's => stale
 }
 
 // Quiz is an optional comprehension check.
@@ -75,19 +84,21 @@ type Quiz struct {
 // symbol and the why through the annotate MCP tool; the backend computes the
 // anchor, the kind and the edits it covers.
 type Annotation struct {
-	ID         string     `json:"id"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	SessionID  string     `json:"sessionId,omitempty"`
-	EditID     string     `json:"editId,omitempty"`  // newest edit explained (kept for older readers)
-	EditIDs    []string   `json:"editIds,omitempty"` // every recorded edit this explanation covers
-	Anchor     Anchor     `json:"anchor"`
-	Kind       Kind       `json:"kind"`
-	Summary    string     `json:"summary,omitempty"` // generated on demand by the detail model
-	Why        string     `json:"why,omitempty"`
-	Related    []Related  `json:"related,omitempty"`
-	LineByLine []LineNote `json:"lineByLine"`
-	Quiz       *Quiz      `json:"quiz"`
-	Status     Status     `json:"status"`
+	ID         string      `json:"id"`
+	CreatedAt  time.Time   `json:"createdAt"`
+	SessionID  string      `json:"sessionId,omitempty"`
+	EditID     string      `json:"editId,omitempty"`  // newest edit explained (kept for older readers)
+	EditIDs    []string    `json:"editIds,omitempty"` // every recorded edit this explanation covers
+	Anchor     Anchor      `json:"anchor"`
+	Kind       Kind        `json:"kind"`
+	Summary    string      `json:"summary,omitempty"` // generated on demand by the detail model
+	Why        string      `json:"why,omitempty"`
+	Related    []Related   `json:"related,omitempty"`
+	Language   string      `json:"language,omitempty"` // language the why was requested in
+	LineByLine []LineNote  `json:"lineByLine"`
+	Detail     *DetailInfo `json:"detail,omitempty"`
+	Quiz       *Quiz       `json:"quiz"`
+	Status     Status      `json:"status"`
 }
 
 // Hunk is one block of a unified diff, as in Claude Code's structuredPatch.

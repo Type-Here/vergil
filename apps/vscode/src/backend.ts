@@ -49,11 +49,13 @@ export class Backend {
     private readonly root: string,
     private readonly log: (line: string) => void,
     private readonly onStartFailure: (message: string) => void = () => {},
+    /** Extra environment for the backend, read at every (re)start. */
+    private readonly env: () => Record<string, string> = () => ({}),
   ) {}
 
   start(): void {
     this.log(`starting ${this.binary} serve --root ${this.root}`);
-    const proc = spawn(this.binary, ["serve", "--root", this.root], { stdio: "pipe" });
+    const proc = spawn(this.binary, ["serve", "--root", this.root], { stdio: "pipe", env: { ...process.env, ...this.env() } });
     this.proc = proc;
     proc.stdout.setEncoding("utf8");
     proc.stdout.on("data", (chunk: string) => this.onData(chunk));
@@ -122,6 +124,11 @@ export class Backend {
 
   setStatus(id: string, status: Status): Promise<Annotation> {
     return this.request("annotations/setStatus", { id, status });
+  }
+
+  /** Generates the summary and line-by-line notes with the detail model (seconds). */
+  detail(id: string): Promise<Annotation> {
+    return this.request("annotations/detail", { id });
   }
 
   restart(): void {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { commandUri, explanationMarkdown, groupSessions, nextAnnotation, positionInSession, progress } from "./logic";
+import { commandUri, explanationMarkdown, groupSessions, nextAnnotation, positionInSession, progress, settingsEnv } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -54,3 +54,26 @@ describe("markdown", () => {
     expect(md).toContain(commandUri("vergil.unapprove", "ann_01"));
   });
 });
+
+describe("detail", () => {
+  test("offers the detail, then shows notes at the block's current lines", () => {
+    const fresh = explanationMarkdown(ann("ann_01", "s"), { state: "aligned", range: { startLine: 10, endLine: 14 } });
+    expect(fresh).toContain(`[$(sparkle) Explain in detail](${commandUri("vergil.detail", "ann_01")})`);
+    const a: Annotation = {
+      ...ann("ann_01", "s"),
+      summary: "Adds *two* numbers",
+      lineByLine: [{ lines: [1, 1], text: "Declares it" }, { lines: [2, 4], text: "Guards" }],
+      detail: { generatedAt: "", model: "claude:haiku", contentHash: "" },
+    };
+    const md = explanationMarkdown(a, { state: "aligned", range: { startLine: 10, endLine: 14 } });
+    expect(md).toContain("Adds \\*two\\* numbers");
+    expect(md).toContain("- `10` Declares it\n- `11-13` Guards");
+    expect(md).toContain("$(refresh) Explain again");
+  });
+
+  test("passes only non-empty settings to the backend", () => {
+    const values: Record<string, string> = { language: " Italian ", "detail.provider": "ollama", "detail.model": "" };
+    expect(settingsEnv((k) => values[k])).toEqual({ VERGIL_LANGUAGE: "Italian", VERGIL_DETAIL_PROVIDER: "ollama" });
+  });
+});
+

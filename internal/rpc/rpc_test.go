@@ -2,11 +2,17 @@ package rpc
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Type-Here/vergil/internal/anchor"
+	"github.com/Type-Here/vergil/internal/config"
+	"github.com/Type-Here/vergil/internal/detail"
 	"github.com/Type-Here/vergil/internal/model"
 	"github.com/Type-Here/vergil/internal/store"
 )
@@ -50,5 +56,40 @@ func TestServe(t *testing.T) {
 		if resps[i]["error"].(map[string]any)["code"] != code {
 			t.Errorf("resp %d: %v", i, resps[i])
 		}
+	}
+}
+
+type fakeProvider struct{}
+
+func (fakeProvider) Name() string { return "fake:m" }
+func (fakeProvider) Generate(context.Context, detail.Request) (json.RawMessage, error) {
+	time.Sleep(20 * time.Millisecond) // slower than the requests that follow
+	return json.RawMessage(`{"summary":"Explained.","lines":[{"start":2,"end":3,"text":"Body."}]}`), nil
+}
+
+func TestDetailRunsAsync(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	os.MkdirAll(filepath.Join(root, "src"), 0o755)
+	os.WriteFile(filepath.Join(root, "src/a.ts"), []byte("x\nfunction f() {\n}\n"), 0o644)
+	st, _ := store.New(root)
+	a := model.Annotation{ID: "ann_1", Kind: model.KindAdded, Status: model.StatusPending,
+		Anchor: model.Anchor{File: "src/a.ts", Symbol: "f", Range: model.Range{StartLine: 2, EndLine: 3}}}
+	anchor.Fill(&a.Anchor, "x\nfunction f() {\n}\n")
+	st.SaveAnnotation(a)
+	in := `{"jsonrpc":"2.0","id":1,"method":"annotations/detail","params":{"id":"ann_1"}}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"annotations/setStatus","params":{"id":"ann_1","status":"approved"}}` + "\n"
+	var out bytes.Buffer
+	h := &Handler{Store: st, NewProvider: func(config.Detail) (detail.Provider, error) { return fakeProvider{}, nil }}
+	if err := h.Serve(strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `"id":2`) || !strings.Contains(lines[1], `"summary":"Explained."`) {
+		t.Fatalf("want setStatus answered first, then detail: %s", out.String())
+	}
+	got, _ := st.Annotation("ann_1")
+	if got.Status != model.StatusApproved || len(got.LineByLine) != 1 || got.LineByLine[0].Lines != [2]int{1, 2} {
+		t.Fatalf("approval lost or notes wrong: %+v", got)
 	}
 }

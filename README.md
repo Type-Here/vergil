@@ -56,6 +56,30 @@ make vscode           # builds the extension
    ```
 3. Ask for a change, e.g. "Add coupon discounts to checkout". Explanations appear next to each changed block; use the Session view or `Vergil: Next Explanation` to walk through them and approve them.
 
+## Configuration
+
+**Language.** Claude writes the "why" in the language you write to it in. To pick one explicitly, set the plugin option with `/config` in Claude Code (Vergil: *Explanation language*), or `language` in the configuration file.
+
+**Detailed explanations.** The *Explain in detail* link in an explanation asks a cheap model for a summary and a line-by-line walkthrough of the block. That model reads only the code, the recorded diff and the saved "why" from disk: nothing from Claude's conversation. Providers:
+
+| Provider | What it uses | Default model |
+|---|---|---|
+| `claude` (default) | the Claude Code CLI in print mode, paid by your subscription | `haiku` |
+| `openai` | any OpenAI-compatible endpoint (`baseUrl`, key read from the variable named by `apiKeyEnv`) | none, set `model` |
+| `ollama` | a local Ollama server (`http://localhost:11434/v1`) | none, set `model` |
+| `off` | nothing | |
+
+Settings are read, later ones winning, from `<user config dir>/vergil/config.json` (e.g. `~/.config/vergil/config.json`), the project's `.vergil/config.json`, and the VS Code settings `vergil.language` and `vergil.detail.*`:
+
+```json
+{
+  "language": "Italian",
+  "detail": { "provider": "ollama", "model": "qwen2.5-coder" }
+}
+```
+
+API keys are never stored in these files: `apiKeyEnv` names the environment variable that holds the key.
+
 ## Development
 
 ```sh

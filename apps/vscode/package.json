@@ -27,6 +27,7 @@
       { "command": "vergil.next", "title": "Next Explanation", "category": "Vergil", "icon": "$(arrow-right)" },
       { "command": "vergil.approve", "title": "Approve Explanation", "category": "Vergil", "icon": "$(check)" },
       { "command": "vergil.unapprove", "title": "Mark as Not Approved", "category": "Vergil" },
+      { "command": "vergil.detail", "title": "Explain in Detail", "category": "Vergil", "icon": "$(sparkle)" },
       { "command": "vergil.reveal", "title": "Show Explanation", "category": "Vergil" },
       { "command": "vergil.toggle", "title": "Toggle Explanation", "category": "Vergil" },
       { "command": "vergil.goToSymbol", "title": "Go to Symbol", "category": "Vergil" },
@@ -40,7 +41,8 @@
       ],
       "view/item/context": [
         { "command": "vergil.approve", "when": "view == vergil.session && viewItem == annotation.open", "group": "inline" },
-        { "command": "vergil.unapprove", "when": "view == vergil.session && viewItem == annotation.approved" }
+        { "command": "vergil.unapprove", "when": "view == vergil.session && viewItem == annotation.approved" },
+        { "command": "vergil.detail", "when": "view == vergil.session && viewItem =~ /^annotation/" }
       ],
       "commandPalette": [
         { "command": "vergil.reveal", "when": "false" },
@@ -56,6 +58,39 @@
           "type": "string",
           "default": "",
           "markdownDescription": "Path of the `vergil` binary. Empty: look for `plugin/build/vergil` in the workspace, then for `vergil` on the `PATH`."
+        },
+        "vergil.language": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Language of the detailed explanations, e.g. `Italian`. Empty: the language Claude was asked to write in (set in the Claude Code plugin with `/config`), else the language of its explanation."
+        },
+        "vergil.detail.provider": {
+          "type": "string",
+          "default": "",
+          "enum": ["", "claude", "openai", "ollama", "off"],
+          "enumDescriptions": [
+            "From the Vergil configuration file, else claude",
+            "Claude Code CLI with your subscription (default model: haiku)",
+            "Any OpenAI-compatible endpoint",
+            "Local Ollama",
+            "Turn detailed explanations off"
+          ],
+          "markdownDescription": "Model that writes detailed explanations on demand."
+        },
+        "vergil.detail.model": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Model name, e.g. `haiku` (claude) or `qwen2.5-coder` (ollama)."
+        },
+        "vergil.detail.baseUrl": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Base URL of the OpenAI-compatible endpoint, e.g. `http://localhost:11434/v1`."
+        },
+        "vergil.detail.apiKeyEnv": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Name of the environment variable holding the API key (default `OPENAI_API_KEY`). The key itself is never stored in settings."
         }
       }
     },

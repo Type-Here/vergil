@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Type-Here/vergil/internal/config"
 	"github.com/Type-Here/vergil/internal/hook"
 	"github.com/Type-Here/vergil/internal/mcpserver"
 	"github.com/Type-Here/vergil/internal/rpc"
@@ -46,8 +47,13 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
+		cfg, err := config.Load(st.Root)
+		if err != nil {
+			// A broken config file must not take the tools away: warn and use the defaults.
+			fmt.Fprintln(os.Stderr, "vergil: config:", err)
+		}
 		mcpserver.Version = version
-		return mcpserver.New(st).Run(context.Background(), &mcp.StdioTransport{})
+		return mcpserver.New(st, cfg).Run(context.Background(), &mcp.StdioTransport{})
 	case "serve":
 		st, err := store.New(rootFlag(args[1:]))
 		if err != nil {

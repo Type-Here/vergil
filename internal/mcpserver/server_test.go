@@ -12,6 +12,7 @@ import (
 
 	"github.com/Type-Here/vergil/internal/anchor"
 	"github.com/Type-Here/vergil/internal/changes"
+	"github.com/Type-Here/vergil/internal/config"
 	"github.com/Type-Here/vergil/internal/model"
 	"github.com/Type-Here/vergil/internal/store"
 )
@@ -66,7 +67,7 @@ func setup(t *testing.T) *env {
 	st, _ := store.New(root)
 	ct, srvT := mcp.NewInMemoryTransports()
 	ctx := context.Background()
-	if _, err := New(st).Connect(ctx, srvT, nil); err != nil {
+	if _, err := New(st, config.Config{Language: "Italian"}).Connect(ctx, srvT, nil); err != nil {
 		t.Fatal(err)
 	}
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, ct, nil)
@@ -132,7 +133,7 @@ func TestAnnotateNewFile(t *testing.T) {
 			t.Errorf("%q: %+v", sym, a)
 		}
 	}
-	if got["g"].Why != "why g" {
+	if got["g"].Why != "why g" || got["g"].Language != "Italian" {
 		t.Errorf("why not stored: %+v", got["g"])
 	}
 }
@@ -225,5 +226,15 @@ func TestAnnotateWithoutEdits(t *testing.T) {
 	e := setup(t)
 	if msg, isErr := e.annotate(t, block("g", "w")); !isErr || !strings.Contains(msg, "no recorded edit") {
 		t.Fatalf("got %q %v", msg, isErr)
+	}
+}
+
+func TestInstructionsCarryLanguage(t *testing.T) {
+	e := setup(t)
+	if got := e.cs.InitializeResult().Instructions; !strings.Contains(got, "Write every why in Italian.") {
+		t.Fatalf("instructions: %q", got)
+	}
+	if got := Instructions(""); !strings.Contains(got, "the language the user writes to you in") {
+		t.Fatalf("default: %q", got)
 	}
 }

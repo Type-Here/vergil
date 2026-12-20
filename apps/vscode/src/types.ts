@@ -25,6 +25,18 @@ export interface Related {
   relation: string;
 }
 
+export interface LineNote {
+  /** Lines relative to the block: [1, 1] is its first line. */
+  lines: [number, number];
+  text: string;
+}
+
+export interface DetailInfo {
+  generatedAt: string;
+  model: string;
+  contentHash: string;
+}
+
 export interface Annotation {
   id: string;
   createdAt: string;
@@ -37,6 +49,9 @@ export interface Annotation {
   summary?: string;
   why?: string;
   related?: Related[];
+  language?: string;
+  lineByLine?: LineNote[] | null;
+  detail?: DetailInfo;
   status: Status;
 }
 

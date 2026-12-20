@@ -86,6 +86,14 @@ export function explanationMarkdown(
   }
   if (a.summary) parts.push(escapeMd(a.summary));
   if (a.why) parts.push(`**Why** ${escapeMd(a.why)}`);
+  if (a.lineByLine?.length) {
+    const notes = a.lineByLine.map(({ lines: [s, e], text }) => {
+      const from = opts.range.startLine + s - 1;
+      const to = opts.range.startLine + e - 1;
+      return `- \`${from === to ? from : `${from}-${to}`}\` ${escapeMd(text)}`;
+    });
+    parts.push(`**Line by line**\n\n${notes.join("\n")}`);
+  }
   if (a.related?.length) {
     const links = a.related.map((r) => {
       const loc = r.file ? ` (${escapeMd(r.file)}${r.line ? `:${r.line}` : ""})` : "";
@@ -93,10 +101,30 @@ export function explanationMarkdown(
     });
     parts.push(`**Related** ${links.join(" \u00b7 ")}`);
   }
+  const detail = a.detail
+    ? `[$(refresh) Explain again](${commandUri("vergil.detail", a.id)})`
+    : `[$(sparkle) Explain in detail](${commandUri("vergil.detail", a.id)})`;
   const actions =
     a.status === "approved"
-      ? [`$(pass-filled) Approved`, `[Undo](${commandUri("vergil.unapprove", a.id)})`, `[Next $(arrow-right)](${commandUri("vergil.next", a.id)})`]
-      : [`[$(check) I have read it, approve](${commandUri("vergil.approve", a.id)})`, `[Next $(arrow-right)](${commandUri("vergil.next", a.id)})`];
+      ? [`$(pass-filled) Approved`, `[Undo](${commandUri("vergil.unapprove", a.id)})`, detail, `[Next $(arrow-right)](${commandUri("vergil.next", a.id)})`]
+      : [`[$(check) I have read it, approve](${commandUri("vergil.approve", a.id)})`, detail, `[Next $(arrow-right)](${commandUri("vergil.next", a.id)})`];
   parts.push("---", actions.join(" \u00b7 "));
   return parts.join("\n\n");
+}
+
+/** Settings passed to the backend as environment variables (empty ones are left out). */
+export function settingsEnv(get: (key: string) => string | undefined): Record<string, string> {
+  const map: Record<string, string> = {
+    language: "VERGIL_LANGUAGE",
+    "detail.provider": "VERGIL_DETAIL_PROVIDER",
+    "detail.model": "VERGIL_DETAIL_MODEL",
+    "detail.baseUrl": "VERGIL_DETAIL_BASE_URL",
+    "detail.apiKeyEnv": "VERGIL_DETAIL_API_KEY_ENV",
+  };
+  const env: Record<string, string> = {};
+  for (const [key, name] of Object.entries(map)) {
+    const v = get(key)?.trim();
+    if (v) env[name] = v;
+  }
+  return env;
 }

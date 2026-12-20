@@ -2,8 +2,23 @@
   "name": "vergil",
   "version": "0.1.0",
   "description": "Explains the code Claude writes, block by block, so you can read and approve every change in your IDE.",
-  "author": { "name": "Type-Here" },
+  "author": {
+    "name": "Type-Here"
+  },
   "repository": "https://github.com/Type-Here/vergil",
   "license": "Apache-2.0",
-  "keywords": ["explanations", "code-review", "learning", "ide"]
+  "keywords": [
+    "explanations",
+    "code-review",
+    "learning",
+    "ide"
+  ],
+  "userConfig": {
+    "language": {
+      "type": "string",
+      "title": "Explanation language",
+      "description": "Language Claude writes the explanations in, e.g. Italian. Leave empty to use the language you write to Claude in.",
+      "default": ""
+    }
+  }
 }
