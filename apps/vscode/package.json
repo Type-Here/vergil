@@ -1,0 +1,82 @@
+{
+  "name": "vergil",
+  "displayName": "Vergil",
+  "description": "Read, understand and approve the code Claude writes, block by block.",
+  "version": "0.1.0",
+  "publisher": "type-here",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/Type-Here/vergil" },
+  "engines": { "vscode": "^1.95.0" },
+  "categories": ["Other"],
+  "main": "./dist/extension.js",
+  "activationEvents": ["workspaceContains:.vergil", "onStartupFinished"],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "vergil", "title": "Vergil", "icon": "media/vergil.svg" }]
+    },
+    "views": {
+      "vergil": [{ "id": "vergil.session", "name": "Session" }]
+    },
+    "viewsWelcome": [
+      {
+        "view": "vergil.session",
+        "contents": "No explanations yet.\nStart Claude Code in this folder with the Vergil plugin and the \"vergil:guided\" output style, then ask for a change."
+      }
+    ],
+    "commands": [
+      { "command": "vergil.next", "title": "Next Explanation", "category": "Vergil", "icon": "$(arrow-right)" },
+      { "command": "vergil.approve", "title": "Approve Explanation", "category": "Vergil", "icon": "$(check)" },
+      { "command": "vergil.unapprove", "title": "Mark as Not Approved", "category": "Vergil" },
+      { "command": "vergil.reveal", "title": "Show Explanation", "category": "Vergil" },
+      { "command": "vergil.toggle", "title": "Toggle Explanation", "category": "Vergil" },
+      { "command": "vergil.goToSymbol", "title": "Go to Symbol", "category": "Vergil" },
+      { "command": "vergil.refresh", "title": "Refresh", "category": "Vergil", "icon": "$(refresh)" },
+      { "command": "vergil.restartBackend", "title": "Restart Backend", "category": "Vergil" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "vergil.next", "when": "view == vergil.session", "group": "navigation@1" },
+        { "command": "vergil.refresh", "when": "view == vergil.session", "group": "navigation@2" }
+      ],
+      "view/item/context": [
+        { "command": "vergil.approve", "when": "view == vergil.session && viewItem == annotation.open", "group": "inline" },
+        { "command": "vergil.unapprove", "when": "view == vergil.session && viewItem == annotation.approved" }
+      ],
+      "commandPalette": [
+        { "command": "vergil.reveal", "when": "false" },
+        { "command": "vergil.toggle", "when": "false" },
+        { "command": "vergil.goToSymbol", "when": "false" },
+        { "command": "vergil.unapprove", "when": "false" }
+      ]
+    },
+    "configuration": {
+      "title": "Vergil",
+      "properties": {
+        "vergil.backendPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path of the `vergil` binary. Empty: look for `plugin/build/vergil` in the workspace, then for `vergil` on the `PATH`."
+        }
+      }
+    },
+    "colors": [
+      { "id": "vergil.accent", "description": "Vergil accent (pending explanations).", "defaults": { "dark": "#E8B04B", "light": "#B7791F", "highContrast": "#E8B04B" } },
+      { "id": "vergil.changedBlockBackground", "description": "Background of a block with an explanation to read.", "defaults": { "dark": "#E8B04B12", "light": "#B7791F14", "highContrast": "#00000000" } },
+      { "id": "vergil.approved", "description": "Approved explanations.", "defaults": { "dark": "#73C991", "light": "#388A34", "highContrast": "#73C991" } },
+      { "id": "vergil.stale", "description": "Explanations whose code changed afterwards.", "defaults": { "dark": "#F0A35C", "light": "#BF8803", "highContrast": "#F0A35C" } }
+    ]
+  },
+  "scripts": {
+    "build": "bun build src/extension.ts --outdir dist --target node --format cjs --external vscode --sourcemap=linked",
+    "watch": "bun run build --watch",
+    "check": "tsc --noEmit",
+    "test": "bun test",
+    "package": "bun run build && vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "~1.95.0",
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^5.6.0"
+  }
+}
