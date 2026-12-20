@@ -15,7 +15,13 @@ const maxBlockScan = 5000
 
 var (
 	// keyword declarations: "func (r *T) Name", "class Name", "def Name"...
-	strongDecl = regexp.MustCompile(`\b(?:func|function|def|class|interface|type|struct|enum|fn|fun|const|let|var|val|trait|module|object|record|protocol|namespace)\s+(?:\(\s*[^)]*\)\s*)?\*?([A-Za-z_$][\w$]*)`)
+	// The name may be qualified by a receiver type or module, which is
+	// skipped: "fun Foo.bar" (Kotlin), "fun <T> List<T>.second", "def self.foo"
+	// (Ruby), "function M.foo" and "function M:foo" (Lua).
+	strongDecl = regexp.MustCompile(`\b(func|function|def|class|interface|type|struct|enum|fn|fun|const|let|var|val|trait|module|object|record|protocol|namespace)\s+` +
+		`(?:\(\s*[^)]*\)\s*)?(?:<[^>]*>\s*)?\*?` +
+		`([A-Za-z_$][\w$]*(?:<[^>]*>)?(?:[.:][A-Za-z_$][\w$]*(?:<[^>]*>)?)*)`)
+	generics = regexp.MustCompile(`<[^>]*>`)
 	// method-like declarations without a keyword: "public int name(", "name(", "Foo::name(".
 	looseDecl = regexp.MustCompile(`^\s*((?:@?[\w$<>\[\],?*&]+\s+)*)(?:[\w$]+::)*([A-Za-z_$][\w$]*)\s*(?:<[^>()]*>)?\s*\(`)
 	// "name = (" / "name: function(" / "name = async (": arrow functions and object methods.
@@ -30,8 +36,10 @@ var (
 // strong reports a keyword declaration, which needs no body to count.
 func declName(lines []string, i int) (name string, strong bool) {
 	code := stripLineComment(lines[i])
-	if m := strongDecl.FindStringSubmatch(code); m != nil && !notNames[m[1]] {
-		return m[1], true
+	if m := strongDecl.FindStringSubmatch(code); m != nil {
+		if n := lastSegment(m[1], m[2]); n != "" && !notNames[n] {
+			return n, true
+		}
 	}
 	if m := assignDecl.FindStringSubmatch(code); m != nil && !notNames[m[1]] {
 		return m[1], false
@@ -45,6 +53,18 @@ func declName(lines []string, i int) (name string, strong bool) {
 		return m[2], false
 	}
 	return "", false
+}
+
+// lastSegment drops the qualifier of a declared name. ":" separates only
+// after "function" (Lua methods); elsewhere it starts a type annotation.
+func lastSegment(keyword, qualified string) string {
+	q := generics.ReplaceAllString(qualified, "")
+	if keyword != "function" {
+		q, _, _ = strings.Cut(q, ":")
+	} else {
+		q = strings.ReplaceAll(q, ":", ".")
+	}
+	return q[strings.LastIndex(q, ".")+1:]
 }
 
 // SplitSymbol splits a qualified name into its parent and last segment:

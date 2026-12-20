@@ -22,6 +22,12 @@ func TestFindDeclAcrossLanguages(t *testing.T) {
 		{"java method", "public class A {\n  @Override\n  public List<String> names(int n) {\n    return List.of();\n  }\n}\n", "A.names", model.Range{StartLine: 3, EndLine: 5}},
 		{"allman braces", "class A\n{\n  void run()\n  {\n    go();\n  }\n}\n", "run", model.Range{StartLine: 3, EndLine: 6}},
 		{"python method", "class A:\n    def run(self, x):\n        if x:\n            return 1\n\n        return 2\n\n    def other(self):\n        pass\n", "A.run", model.Range{StartLine: 2, EndLine: 6}},
+		{"kotlin extension", "fun Foo.bar(x: Int): Int {\n  return x\n}\n", "Foo.bar", model.Range{StartLine: 1, EndLine: 3}},
+		{"kotlin generic extension", "fun <T> List<T>.second(): T {\n  return this[1]\n}\n", "second", model.Range{StartLine: 1, EndLine: 3}},
+		{"lua module function", "local M = {}\nfunction M.foo(a)\n  return a\nend\n", "M.foo", model.Range{StartLine: 2, EndLine: 2}},
+		{"lua method", "function M:bar(a) return a end\n", "M:bar", model.Range{StartLine: 1, EndLine: 1}},
+		{"ruby class method", "class A\n  def self.build(x)\n    new(x)\n  end\nend\n", "A.build", model.Range{StartLine: 2, EndLine: 2}},
+		{"ts typed const is not qualified", "let total:number = 0;\n", "total", model.Range{StartLine: 1, EndLine: 1}},
 		{"python multi-line def", "def f(\n    a,\n    b,\n):\n    return a\nx = 1\n", "f", model.Range{StartLine: 1, EndLine: 5}},
 	}
 	for _, c := range cases {
