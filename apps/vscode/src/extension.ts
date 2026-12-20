@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { Backend, findBackend } from "./backend";
-import { explanationMarkdown, groupSessions, nextAnnotation, positionInSession, progress, type Session } from "./logic";
+import { escapeMd, explanationMarkdown, groupSessions, nextAnnotation, positionInSession, progress, type Session } from "./logic";
 import type { Annotation, Resolved, Status } from "./types";
 
 const ENABLED_COMMANDS = ["vergil.approve", "vergil.unapprove", "vergil.next", "vergil.goToSymbol"];
@@ -234,7 +234,7 @@ class Vergil implements vscode.TreeDataProvider<Node>, vscode.CodeLensProvider {
     item.id = a.id;
     const statusText = r && r.state !== "aligned" ? "not aligned" : { pending: "to read", read: "read", approved: "approved" }[a.status];
     item.description = `${path.posix.basename(a.anchor.file)} \u00b7 ${a.kind} \u00b7 ${statusText}`;
-    item.tooltip = new vscode.MarkdownString(`**${a.anchor.file}**\n\n${a.summary}`);
+    item.tooltip = new vscode.MarkdownString(`**${a.anchor.file}**\n\n${escapeMd(a.summary ?? a.why ?? "")}`);
     item.iconPath =
       r && r.state !== "aligned"
         ? new vscode.ThemeIcon("warning", new vscode.ThemeColor("vergil.stale"))

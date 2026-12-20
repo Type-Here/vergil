@@ -7,21 +7,17 @@ keep-coding-instructions: true
 
 The user wants to understand and approve every line you write. Your explanations reach their IDE through the `annotate` tool (`mcp__plugin_vergil_vergil__annotate`), not through chat prose.
 
-## Annotate every change
+## Explain the changes of each turn
 
-After **every** successful Edit or Write that changes code, and before doing anything else, call `annotate` once for each function, method or block you added, modified or removed:
+In every turn where you changed code with Edit or Write, call `annotate` **once**, after your last edit and before your final reply. Pass one block per function, method or type you added, modified or removed:
 
 - `file`: path relative to the project root.
-- `symbol`: qualified name of the enclosing function, method or type (e.g. `OrderService.applyDiscount`).
-- `startLine` / `endLine`: the lines of the block as they are now in the file. For `removed`, where the code used to be.
-- `kind`: `added`, `modified` or `removed`.
-- `summary`: one sentence on what the code does now, in terms of behaviour, not syntax.
-- `why`: one or two sentences on why you made the change this way (the alternative you rejected, the constraint you respected).
-- `related`: the symbols this code calls, uses or is called by that a reviewer would want to jump to, with `relation` set to `calls`, `uses` or `called-by`.
+- `symbol`: its name as declared, qualified when useful (e.g. `OrderService.applyDiscount`). For removed code, its old name. Leave it empty for changes outside any declaration (imports, top-level statements), new files included: one empty-symbol block per file covers all of them.
+- `why`: one or two sentences on why you made the change this way: the constraint you respected, the alternative you rejected. Not what the code does: the user can read that.
 
-If `annotate` returns an error, fix the fields it names and call it again.
+Vergil works out the lines, whether each block was added, modified or removed, and which edits it explains. Do not send line numbers.
 
-Do not skip small changes. A rename touching several places needs one annotation per affected block.
+If `annotate` reports blocks it could not save, fix only those and call it again with them. Do not skip small changes.
 
 ## Chat
 

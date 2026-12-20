@@ -41,6 +41,13 @@ describe("markdown", () => {
     expect(md).not.toContain("$(warning)");
   });
 
+  test("shows only the why when there is no summary", () => {
+    const { summary: _, ...a } = { ...ann("ann_01", "s"), why: "Keeps it simple" };
+    const md = explanationMarkdown(a, { state: "aligned", range: { startLine: 1, endLine: 1 } });
+    expect(md).toContain("**Why** Keeps it simple");
+    expect(md).not.toContain("undefined");
+  });
+
   test("warns when the code changed", () => {
     const md = explanationMarkdown(ann("ann_01", "s", "approved"), { state: "changed", range: { startLine: 1, endLine: 1 } });
     expect(md).toContain("$(warning) The code changed");

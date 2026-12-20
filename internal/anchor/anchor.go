@@ -5,7 +5,6 @@ package anchor
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"regexp"
 	"strings"
 
 	"github.com/Type-Here/vergil/internal/model"
@@ -139,8 +138,8 @@ func Locate(text string, a model.Anchor) Result {
 	if start := findSnippet(lines, a.Snippet, a.Range.StartLine); start > 0 {
 		return Result{clamp(model.Range{StartLine: start, EndLine: start + span}, len(lines)), Changed}
 	}
-	if start := findSymbol(lines, a.Symbol, a.Range.StartLine); start > 0 {
-		return Result{clamp(model.Range{StartLine: start, EndLine: start + span}, len(lines)), Changed}
+	if d, ok := FindDecl(lines, a.Symbol, []model.Range{a.Range}); ok {
+		return Result{d.Range, Changed}
 	}
 	return Result{clamp(a.Range, len(lines)), Lost}
 }
@@ -169,31 +168,6 @@ func findSnippet(lines []string, snippet string, near int) int {
 			k++
 		}
 		if k == len(want) {
-			if d := abs(i + 1 - near); best == 0 || d < bestDist {
-				best, bestDist = i+1, d
-			}
-		}
-	}
-	return best
-}
-
-// findSymbol looks for a line that looks like the declaration of the last
-// segment of a qualified symbol name (e.g. "applyDiscount" in
-// "OrderService.applyDiscount"). It is a language-agnostic heuristic, to be
-// replaced by tree-sitter queries.
-func findSymbol(lines []string, symbol string, near int) int {
-	name := symbol
-	if i := strings.LastIndexAny(name, ".:#"); i >= 0 {
-		name = name[i+1:]
-	}
-	name = strings.TrimSuffix(name, "()")
-	if name == "" || !regexp.MustCompile(`^\w+$`).MatchString(name) {
-		return 0
-	}
-	decl := regexp.MustCompile(`(^|[^\w.])` + regexp.QuoteMeta(name) + `\s*(\(|=|:|\{|<)|\b(func|function|def|class|interface|type|struct|enum|fn|const|let|var|val)\s+(\(\s*\w+\s+\*?\w+\s*\)\s*)?` + regexp.QuoteMeta(name) + `\b`)
-	best, bestDist := 0, 0
-	for i, l := range lines {
-		if decl.MatchString(l) {
 			if d := abs(i + 1 - near); best == 0 || d < bestDist {
 				best, bestDist = i+1, d
 			}

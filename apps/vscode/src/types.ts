@@ -30,9 +30,11 @@ export interface Annotation {
   createdAt: string;
   sessionId?: string;
   editId?: string;
+  editIds?: string[];
   anchor: Anchor;
   kind: Kind;
-  summary: string;
+  /** Generated on demand by the detail model; absent until then. */
+  summary?: string;
   why?: string;
   related?: Related[];
   status: Status;

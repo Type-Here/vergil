@@ -6,29 +6,21 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/Type-Here/vergil/internal/anchor"
+	"github.com/Type-Here/vergil/internal/changes"
 	"github.com/Type-Here/vergil/internal/model"
+	"github.com/Type-Here/vergil/internal/patch"
 	"github.com/Type-Here/vergil/internal/store"
 )
 
-// Hunk mirrors one element of tool_response.structuredPatch.
-type Hunk struct {
-	OldStart int      `json:"oldStart"`
-	OldLines int      `json:"oldLines"`
-	NewStart int      `json:"newStart"`
-	NewLines int      `json:"newLines"`
-	Lines    []string `json:"lines"`
-}
-
 type toolResponse struct {
-	Type            string  `json:"type"`
-	FilePath        string  `json:"filePath"`
-	OriginalFile    *string `json:"originalFile"`
-	StructuredPatch []Hunk  `json:"structuredPatch"`
+	Type            string       `json:"type"`
+	FilePath        string       `json:"filePath"`
+	OriginalFile    *string      `json:"originalFile"`
+	StructuredPatch []model.Hunk `json:"structuredPatch"`
 }
 
 type toolInput struct {
@@ -39,58 +31,13 @@ type toolInput struct {
 // Payload is the subset of the hook stdin JSON that vergil uses.
 type Payload struct {
 	SessionID      string          `json:"session_id"`
+	PromptID       string          `json:"prompt_id"`
 	Cwd            string          `json:"cwd"`
 	HookEventName  string          `json:"hook_event_name"`
 	ToolName       string          `json:"tool_name"`
 	ToolInput      json.RawMessage `json:"tool_input"`
 	ToolResponse   json.RawMessage `json:"tool_response"`
 	StopHookActive bool            `json:"stop_hook_active"`
-}
-
-// ChangedRanges returns the lines of the new file touched by a patch.
-// Pure deletions are reported as the line where the removed code used to be.
-func ChangedRanges(hunks []Hunk, totalLines int) []model.Range {
-	var lines []int
-	for _, h := range hunks {
-		n := h.NewStart
-		for _, l := range h.Lines {
-			switch {
-			case strings.HasPrefix(l, "+"):
-				lines = append(lines, n)
-				n++
-			case strings.HasPrefix(l, "-"):
-				lines = append(lines, n) // deletion point
-			case strings.HasPrefix(l, `\`): // "\ No newline at end of file"
-			default:
-				n++
-			}
-		}
-	}
-	return merge(lines, totalLines)
-}
-
-func merge(lines []int, total int) []model.Range {
-	if len(lines) == 0 {
-		return nil
-	}
-	sort.Ints(lines)
-	var out []model.Range
-	for _, l := range lines {
-		if total > 0 && l > total {
-			l = total
-		}
-		if l < 1 {
-			l = 1
-		}
-		if k := len(out); k > 0 && l <= out[k-1].EndLine+1 {
-			if l > out[k-1].EndLine {
-				out[k-1].EndLine = l
-			}
-			continue
-		}
-		out = append(out, model.Range{StartLine: l, EndLine: l})
-	}
-	return out
 }
 
 // ProjectRoot picks the project directory for a hook invocation.
@@ -120,7 +67,7 @@ func EditFromPayload(p Payload, s *store.Store, now time.Time) (model.Edit, bool
 	if strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, store.DirName+"/") {
 		return model.Edit{}, false // outside the project, or our own files
 	}
-	e := model.Edit{ID: store.NewID("edit_"), Timestamp: now.UTC(), SessionID: p.SessionID, Tool: p.ToolName, File: rel}
+	e := model.Edit{ID: store.NewID("edit_"), Timestamp: now.UTC(), SessionID: p.SessionID, PromptID: p.PromptID, Tool: p.ToolName, File: rel}
 	after, err := os.ReadFile(s.Abs(rel))
 	afterLines := anchor.Lines(string(after))
 	if err == nil {
@@ -131,10 +78,17 @@ func EditFromPayload(p Payload, s *store.Store, now time.Time) (model.Edit, bool
 	}
 	switch {
 	case len(resp.StructuredPatch) > 0:
-		e.Ranges = ChangedRanges(resp.StructuredPatch, len(afterLines))
-	case p.ToolName == "Write" && len(afterLines) > 0:
-		e.Ranges = []model.Range{{StartLine: 1, EndLine: len(afterLines)}}
+		e.Patch = resp.StructuredPatch
+	case p.ToolName == "Write" && resp.OriginalFile == nil && len(afterLines) > 0:
+		// A new file: describe it as one hunk of added lines, so later
+		// edits and the annotate tool treat it like any other patch.
+		h := model.Hunk{OldStart: 0, OldLines: 0, NewStart: 1, NewLines: len(afterLines)}
+		for _, l := range afterLines {
+			h.Lines = append(h.Lines, "+"+l)
+		}
+		e.Patch = []model.Hunk{h}
 	}
+	e.Ranges = patch.Touched(e.Patch, len(afterLines))
 	return e, true
 }
 
@@ -155,37 +109,14 @@ func PostToolUse(r io.Reader) error {
 	return s.SaveEdit(e)
 }
 
-// Unannotated returns the edits of a session that no annotation covers.
-// An edit is covered by an annotation that references it, or by any
-// annotation of the same file written after it (later edits shift lines,
-// so ranges alone are not reliable here).
-func Unannotated(edits []model.Edit, anns []model.Annotation, session string) []model.Edit {
-	var out []model.Edit
-	for _, e := range edits {
-		if e.SessionID != session || len(e.Ranges) == 0 {
-			continue
-		}
-		covered := false
-		for _, a := range anns {
-			if a.EditID == e.ID || (a.Anchor.File == e.File && !a.CreatedAt.Before(e.Timestamp)) {
-				covered = true
-				break
-			}
-		}
-		if !covered {
-			out = append(out, e)
-		}
-	}
-	return out
-}
-
 // StopDecision is written to stdout to keep Claude working.
 type StopDecision struct {
 	Decision string `json:"decision"`
 	Reason   string `json:"reason"`
 }
 
-// Stop asks Claude, once per stop, to annotate the edits it left unexplained.
+// Stop asks Claude, once per stop, to explain the changes of the current
+// turn that no annotation covers.
 func Stop(r io.Reader, w io.Writer) error {
 	var p Payload
 	if err := json.NewDecoder(r).Decode(&p); err != nil {
@@ -206,16 +137,36 @@ func Stop(r io.Reader, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	missing := Unannotated(edits, anns, p.SessionID)
-	if len(missing) == 0 {
-		return nil
-	}
-	var b strings.Builder
-	b.WriteString("Vergil: these edits have no explanation yet. Call the annotate tool once per changed function or block, then finish:\n")
-	for _, e := range missing {
-		for _, rg := range e.Ranges {
-			fmt.Fprintf(&b, "- %s lines %d-%d\n", e.File, rg.StartLine, rg.EndLine)
+	turn := changes.Turn{SessionID: p.SessionID, PromptID: p.PromptID}
+	if p.PromptID == "" { // older Claude Code: fall back to the newest edit's turn
+		var ok bool
+		if turn, ok = changes.SessionTurn(edits, p.SessionID); !ok {
+			return nil
 		}
 	}
-	return json.NewEncoder(w).Encode(StopDecision{Decision: "block", Reason: b.String()})
+	files := changes.Load(s, edits, turn, time.Now())
+	var gaps []changes.Gap
+	for _, path := range changes.Paths(files) {
+		gaps = append(gaps, changes.Gaps(files[path], anns)...)
+	}
+	if len(gaps) == 0 {
+		return nil
+	}
+	return json.NewEncoder(w).Encode(StopDecision{Decision: "block", Reason: StopReason(gaps)})
+}
+
+// StopReason lists the unexplained changes and asks for one annotate call.
+func StopReason(gaps []changes.Gap) string {
+	var b strings.Builder
+	b.WriteString("Vergil: these changes have no explanation yet. Call the annotate tool once, with one block (file, symbol, why) per function, method or type below, then finish:\n")
+	for _, g := range gaps {
+		fmt.Fprintf(&b, "- %s lines %d-%d", g.File, g.Range.StartLine, g.Range.EndLine)
+		if g.Symbol != "" {
+			fmt.Fprintf(&b, " (in %s)", g.Symbol)
+		} else {
+			b.WriteString(" (outside any declaration: leave symbol empty)")
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
 }

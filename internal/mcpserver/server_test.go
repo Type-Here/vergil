@@ -10,18 +10,60 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Type-Here/vergil/internal/anchor"
+	"github.com/Type-Here/vergil/internal/changes"
 	"github.com/Type-Here/vergil/internal/model"
 	"github.com/Type-Here/vergil/internal/store"
 )
 
-func setup(t *testing.T) (*store.Store, *mcp.ClientSession) {
+const v1 = `import { x } from "x";
+
+export function f(a: number): number {
+  return a + 1;
+}
+
+export function g(): string {
+  return "g";
+}
+`
+
+const v2 = `import { x } from "x";
+
+export function g(): string {
+  return "G";
+}
+
+export function h(): void {
+}
+`
+
+// v1 -> v2: f removed, g's body changed, h added.
+var v1to2 = []model.Hunk{{OldStart: 1, OldLines: 9, NewStart: 1, NewLines: 8, Lines: []string{
+	` import { x } from "x";`, ` `,
+	`-export function f(a: number): number {`, `-  return a + 1;`, `-}`, `-`,
+	` export function g(): string {`, `-  return "g";`, `+  return "G";`, ` }`,
+	`+`, `+export function h(): void {`, `+}`,
+}}}
+
+func created(text string) []model.Hunk {
+	ls := anchor.Lines(text)
+	h := model.Hunk{NewStart: 1, NewLines: len(ls)}
+	for _, l := range ls {
+		h.Lines = append(h.Lines, "+"+l)
+	}
+	return []model.Hunk{h}
+}
+
+type env struct {
+	root string
+	st   *store.Store
+	cs   *mcp.ClientSession
+}
+
+func setup(t *testing.T) *env {
 	t.Helper()
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "a.ts"), []byte("one\ntwo\nthree\nfour\n"), 0o644)
 	st, _ := store.New(root)
-	st.SaveEdit(model.Edit{ID: "edit_old", Timestamp: time.Now().UTC(), SessionID: "s1", File: "a.ts", Ranges: []model.Range{{StartLine: 1, EndLine: 1}}})
-	st.SaveEdit(model.Edit{ID: "edit_new", Timestamp: time.Now().UTC(), SessionID: "s1", File: "a.ts", Ranges: []model.Range{{StartLine: 3, EndLine: 4}}})
-
 	ct, srvT := mcp.NewInMemoryTransports()
 	ctx := context.Background()
 	if _, err := New(st).Connect(ctx, srvT, nil); err != nil {
@@ -32,64 +74,156 @@ func setup(t *testing.T) (*store.Store, *mcp.ClientSession) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cs.Close() })
-	return st, cs
+	return &env{root: root, st: st, cs: cs}
 }
 
-func call(t *testing.T, cs *mcp.ClientSession, args map[string]any) *mcp.CallToolResult {
+// edit writes the file and records the edit the hook would have recorded.
+func (e *env) edit(t *testing.T, id, prompt, before, after string, p []model.Hunk) {
 	t.Helper()
-	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "annotate", Arguments: args})
+	os.WriteFile(filepath.Join(e.root, "a.ts"), []byte(after), 0o644)
+	ed := model.Edit{ID: id, Timestamp: time.Now().UTC(), SessionID: "s1", PromptID: prompt, Tool: "Edit", File: "a.ts", Patch: p,
+		AfterHash: anchor.Hash(anchor.Lines(after))}
+	if before == "" {
+		ed.Tool = "Write"
+	} else {
+		ed.BeforeHash = anchor.Hash(anchor.Lines(before))
+	}
+	if err := e.st.SaveEdit(ed); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *env) annotate(t *testing.T, blocks ...map[string]any) (string, bool) {
+	t.Helper()
+	res, err := e.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "annotate", Arguments: map[string]any{"blocks": blocks}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return res
+	return res.Content[0].(*mcp.TextContent).Text, res.IsError
 }
 
-func TestAnnotateStoresAndMatchesEdit(t *testing.T) {
-	st, cs := setup(t)
-	res := call(t, cs, map[string]any{"file": "a.ts", "symbol": "f", "startLine": 3, "endLine": 4, "kind": "added",
-		"summary": "does x", "why": "y", "related": []map[string]any{{"symbol": "g", "relation": "calls"}}})
-	if res.IsError {
-		t.Fatalf("unexpected error: %v", res.Content)
-	}
+func block(symbol, why string) map[string]any {
+	return map[string]any{"file": "a.ts", "symbol": symbol, "why": why}
+}
+
+func bySymbol(t *testing.T, st *store.Store) map[string]model.Annotation {
+	t.Helper()
 	anns, _ := st.Annotations()
-	if len(anns) != 1 {
-		t.Fatalf("got %d annotations", len(anns))
+	out := map[string]model.Annotation{}
+	for _, a := range anns {
+		out[a.Anchor.Symbol] = a
 	}
-	a := anns[0]
-	if a.EditID != "edit_new" || a.SessionID != "s1" || a.Status != model.StatusPending || a.Anchor.ContentHash == "" || a.Anchor.Snippet != "three\nfour" || len(a.Related) != 1 {
-		t.Fatalf("bad annotation: %+v", a)
-	}
+	return out
 }
 
-func TestAnnotateRejectsWithActionableMessage(t *testing.T) {
-	st, cs := setup(t)
-	res := call(t, cs, map[string]any{"file": "a.ts", "symbol": "f", "startLine": 3, "endLine": 9, "kind": "changed", "summary": "", "why": "w"})
-	if !res.IsError {
-		t.Fatal("expected tool error")
+func TestAnnotateNewFile(t *testing.T) {
+	e := setup(t)
+	e.edit(t, "edit_1", "p1", "", v1, created(v1))
+	msg, isErr := e.annotate(t, block("f", "why f"), block("g", "why g"), block("", "needs x"))
+	if isErr || msg != "Saved 3 explanation(s)." {
+		t.Fatalf("got %q %v", msg, isErr)
 	}
-	text := res.Content[0].(*mcp.TextContent).Text
-	for _, want := range []string{"kind must be", "summary is required", "call annotate again"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("message %q lacks %q", text, want)
+	got := bySymbol(t, e.st)
+	want := map[string]model.Range{"f": {StartLine: 3, EndLine: 5}, "g": {StartLine: 7, EndLine: 9}, "": {StartLine: 1, EndLine: 1}}
+	for sym, r := range want {
+		a := got[sym]
+		if a.Anchor.Range != r || a.Kind != model.KindAdded || a.EditID != "edit_1" || a.SessionID != "s1" ||
+			a.Anchor.ContentHash == "" || a.Status != model.StatusPending || a.Summary != "" {
+			t.Errorf("%q: %+v", sym, a)
 		}
 	}
-	res = call(t, cs, map[string]any{"file": "a.ts", "symbol": "f", "startLine": 3, "endLine": 9, "kind": "added", "summary": "s", "why": "w"})
-	if !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "past the end") {
-		t.Fatalf("expected range error, got %v", res.Content)
-	}
-	if anns, _ := st.Annotations(); len(anns) != 0 {
-		t.Fatal("invalid calls must not be stored")
+	if got["g"].Why != "why g" {
+		t.Errorf("why not stored: %+v", got["g"])
 	}
 }
 
-func TestRemovedNeedsNoFile(t *testing.T) {
-	st, cs := setup(t)
-	res := call(t, cs, map[string]any{"file": "gone.ts", "symbol": "old", "startLine": 1, "endLine": 1, "kind": "removed", "summary": "dropped", "why": "unused"})
-	if res.IsError {
-		t.Fatalf("unexpected error: %v", res.Content[0].(*mcp.TextContent).Text)
+func TestAnnotateNextTurnKinds(t *testing.T) {
+	e := setup(t)
+	e.edit(t, "edit_1", "p1", "", v1, created(v1))
+	e.annotate(t, block("f", "w"), block("g", "w"), block("", "w"))
+	e.edit(t, "edit_2", "p2", v1, v2, v1to2)
+
+	msg, isErr := e.annotate(t, block("g", "upper"), block("f", "unused"), block("h", "new"))
+	if isErr {
+		t.Fatalf("unexpected error: %s", msg)
 	}
-	anns, _ := st.Annotations()
-	if anns[0].Anchor.ContentHash != "" {
-		t.Fatal("removed code has no content hash")
+	anns, _ := e.st.Annotations()
+	var turn2 []model.Annotation
+	for _, a := range anns {
+		if len(a.EditIDs) == 1 && a.EditIDs[0] == "edit_2" {
+			turn2 = append(turn2, a)
+		}
+	}
+	if len(turn2) != 3 {
+		t.Fatalf("want 3 annotations for edit_2, got %+v", anns)
+	}
+	want := map[string]struct {
+		kind model.Kind
+		r    model.Range
+	}{
+		"g": {model.KindModified, model.Range{StartLine: 3, EndLine: 5}},
+		"h": {model.KindAdded, model.Range{StartLine: 7, EndLine: 8}},
+		"f": {model.KindRemoved, model.Range{StartLine: 3, EndLine: 3}},
+	}
+	for _, a := range turn2 {
+		w := want[a.Anchor.Symbol]
+		if a.Kind != w.kind || a.Anchor.Range != w.r {
+			t.Errorf("%s: got %s %+v, want %s %+v", a.Anchor.Symbol, a.Kind, a.Anchor.Range, w.kind, w.r)
+		}
+		if a.Anchor.Symbol == "f" && (a.Anchor.ContentHash != "" || !strings.HasPrefix(a.Anchor.Snippet, "export function f(")) {
+			t.Errorf("removed f: %+v", a.Anchor)
+		}
+	}
+
+	// Every change of the turn is now explained.
+	edits, _ := e.st.Edits()
+	turn, _ := changes.CurrentTurn(edits, time.Now())
+	files := changes.Load(e.st, edits, turn, time.Now())
+	if gaps := changes.Gaps(files["a.ts"], anns); len(gaps) != 0 {
+		t.Fatalf("unexpected gaps: %+v", gaps)
+	}
+}
+
+func TestAnnotatePartialFailureAndRetry(t *testing.T) {
+	e := setup(t)
+	e.edit(t, "edit_1", "p1", "", v1, created(v1))
+	msg, isErr := e.annotate(t, block("g", "ok"), block("nope", "w"), block("f", ""),
+		map[string]any{"file": "other.ts", "symbol": "x", "why": "w"})
+	if !isErr {
+		t.Fatalf("expected error, got %q", msg)
+	}
+	for _, want := range []string{"Saved 1 explanation(s).", "block 2", `"nope" is not declared`, "block 3", "why is required",
+		"block 4", "no recorded edit of other.ts", "Fix only these blocks"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("message %q lacks %q", msg, want)
+		}
+	}
+	// A later unnamed block gets only what is still unexplained: the import.
+	if msg, isErr := e.annotate(t, block("f", "fixed")); isErr {
+		t.Fatal(msg)
+	}
+	if msg, isErr := e.annotate(t, block("", "needs x")); isErr || msg != "Saved 1 explanation(s)." {
+		t.Fatalf("unnamed retry: %q", msg)
+	}
+	if a := bySymbol(t, e.st)[""]; a.Anchor.Range != (model.Range{StartLine: 1, EndLine: 1}) {
+		t.Fatalf("unnamed range: %+v", a.Anchor.Range)
+	}
+	if msg, isErr := e.annotate(t, block("", "again")); !isErr || !strings.Contains(msg, "already explained") {
+		t.Fatalf("nothing left: %q", msg)
+	}
+	// Annotating g again replaces the first explanation.
+	if msg, isErr := e.annotate(t, block("g", "better")); isErr {
+		t.Fatal(msg)
+	}
+	anns, _ := e.st.Annotations()
+	if len(anns) != 3 || bySymbol(t, e.st)["g"].Why != "better" {
+		t.Fatalf("want g replaced, got %+v", anns)
+	}
+}
+
+func TestAnnotateWithoutEdits(t *testing.T) {
+	e := setup(t)
+	if msg, isErr := e.annotate(t, block("g", "w")); !isErr || !strings.Contains(msg, "no recorded edit") {
+		t.Fatalf("got %q %v", msg, isErr)
 	}
 }

@@ -1,6 +1,6 @@
 # Vergil
 
-Vergil explains the code Claude writes while it writes it. Every block that Claude Code adds, changes or removes gets a short explanation (what it does, why it was done this way, which symbols it touches) that you read and approve right next to the code in your IDE.
+Vergil explains the code Claude writes while it writes it. Every block that Claude Code adds, changes or removes gets a short explanation of why it was done this way, which you read and approve right next to the code in your IDE.
 
 It is meant for developers who need to justify every line they ship (code review, audits, regulated work) and for anyone who wants to learn from the model instead of just receiving code.
 
@@ -10,15 +10,18 @@ It is meant for developers who need to justify every line they ship (code review
 
 ```
 Claude Code + vergil plugin
-  output style "guided"   -> asks Claude to explain each change through the annotate tool
-  PostToolUse hook        -> records which lines really changed (.vergil/edits/)
-  Stop hook               -> reminds Claude of changes left without an explanation
-  MCP server "annotate"   -> validates explanations and stores them (.vergil/annotations/)
+  output style "guided"   -> asks Claude for one annotate call per turn: symbol + why per changed block
+  PostToolUse hook        -> records the real diff of each edit (.vergil/edits/)
+  Stop hook               -> reminds Claude of changed lines left without an explanation
+  MCP server "annotate"   -> locates each symbol, derives lines and kind (added/modified/removed)
+                             from the recorded diffs, stores the explanations (.vergil/annotations/)
                  |
                  v
 VS Code extension  <-- JSON-RPC over stdio -->  vergil serve
   comment thread per explained block, CodeLens, highlight, Session view, approvals
 ```
+
+Claude only writes the symbol name and the "why": everything that can be computed (line ranges, kind, links to the edits, content hashes) is computed by the backend, which keeps the token cost of explaining a turn to a single tool call.
 
 Explanations are anchored to the code by content hash, snippet and symbol name, so they follow the code when the file changes and are flagged as "not aligned" when the code they describe was modified afterwards.
 

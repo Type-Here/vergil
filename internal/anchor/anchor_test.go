@@ -56,10 +56,3 @@ func TestLocateWithoutHashTrustsPosition(t *testing.T) {
 		t.Fatal(got)
 	}
 }
-
-func TestFindSymbolGo(t *testing.T) {
-	lines := Lines("package p\n\nfunc (s *Svc) Apply(x int) int {\n\treturn x\n}\n")
-	if got := findSymbol(lines, "Svc.Apply", 1); got != 3 {
-		t.Fatal(got)
-	}
-}

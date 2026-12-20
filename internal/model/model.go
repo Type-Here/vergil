@@ -71,21 +71,33 @@ type Quiz struct {
 	Explanation string   `json:"explanation,omitempty"`
 }
 
-// Annotation is an explanation of one changed block, written by Claude
-// through the annotate MCP tool.
+// Annotation is an explanation of one changed block. Claude writes only the
+// symbol and the why through the annotate MCP tool; the backend computes the
+// anchor, the kind and the edits it covers.
 type Annotation struct {
 	ID         string     `json:"id"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	SessionID  string     `json:"sessionId,omitempty"`
-	EditID     string     `json:"editId,omitempty"`
+	EditID     string     `json:"editId,omitempty"`  // newest edit explained (kept for older readers)
+	EditIDs    []string   `json:"editIds,omitempty"` // every recorded edit this explanation covers
 	Anchor     Anchor     `json:"anchor"`
 	Kind       Kind       `json:"kind"`
-	Summary    string     `json:"summary"`
+	Summary    string     `json:"summary,omitempty"` // generated on demand by the detail model
 	Why        string     `json:"why,omitempty"`
 	Related    []Related  `json:"related,omitempty"`
 	LineByLine []LineNote `json:"lineByLine"`
 	Quiz       *Quiz      `json:"quiz"`
 	Status     Status     `json:"status"`
+}
+
+// Hunk is one block of a unified diff, as in Claude Code's structuredPatch.
+// Each line starts with " " (context), "+" (added) or "-" (removed).
+type Hunk struct {
+	OldStart int      `json:"oldStart"`
+	OldLines int      `json:"oldLines"`
+	NewStart int      `json:"newStart"`
+	NewLines int      `json:"newLines"`
+	Lines    []string `json:"lines"`
 }
 
 // Edit records what a file-editing tool actually changed, as reported by
@@ -94,9 +106,11 @@ type Edit struct {
 	ID         string    `json:"id"`
 	Timestamp  time.Time `json:"timestamp"`
 	SessionID  string    `json:"sessionId"`
+	PromptID   string    `json:"promptId,omitempty"` // user turn the edit belongs to
 	Tool       string    `json:"tool"`
 	File       string    `json:"file"`
 	Ranges     []Range   `json:"ranges"` // changed lines in the file after the edit
+	Patch      []Hunk    `json:"patch,omitempty"`
 	BeforeHash string    `json:"beforeHash,omitempty"`
 	AfterHash  string    `json:"afterHash,omitempty"`
 }

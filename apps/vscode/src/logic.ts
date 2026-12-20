@@ -60,7 +60,7 @@ export function commandUri(command: string, ...args: unknown[]): string {
   return `command:${command}?${encodeURIComponent(JSON.stringify(args))}`;
 }
 
-function escapeMd(text: string): string {
+export function escapeMd(text: string): string {
   return text.replace(/[\\`*_{}[\]()#+\-.!|<>]/g, "\\$&");
 }
 
@@ -84,7 +84,7 @@ export function explanationMarkdown(
         : "$(warning) The explained code can no longer be found in this file.",
     );
   }
-  parts.push(escapeMd(a.summary));
+  if (a.summary) parts.push(escapeMd(a.summary));
   if (a.why) parts.push(`**Why** ${escapeMd(a.why)}`);
   if (a.related?.length) {
     const links = a.related.map((r) => {
