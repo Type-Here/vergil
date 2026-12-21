@@ -4,12 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/Type-Here/vergil/internal/testenv"
 )
 
 func TestLoadPrecedence(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", home) // os.UserConfigDir on Linux
-	t.Setenv("HOME", home)
+	testenv.Home(t)
 	root := t.TempDir()
 
 	c, err := Load(root)
@@ -40,9 +40,7 @@ func TestLoadPrecedence(t *testing.T) {
 }
 
 func TestExplainSources(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", home)
-	t.Setenv("HOME", home)
+	testenv.Home(t)
 	root := t.TempDir()
 	os.MkdirAll(filepath.Dir(UserFile()), 0o755)
 	os.WriteFile(UserFile(), []byte(`{"language":"Italian","detail":{"model":"sonnet"}}`), 0o644)

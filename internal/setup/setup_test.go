@@ -5,12 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/Type-Here/vergil/internal/testenv"
 )
 
 func env(t *testing.T, onPath ...string) (Env, string) {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	home := testenv.Home(t)
 	vars := map[string]string{}
 	paths := map[string]bool{}
 	for _, p := range onPath {

@@ -15,6 +15,7 @@ import (
 	"github.com/Type-Here/vergil/internal/detail"
 	"github.com/Type-Here/vergil/internal/model"
 	"github.com/Type-Here/vergil/internal/store"
+	"github.com/Type-Here/vergil/internal/testenv"
 )
 
 func TestServe(t *testing.T) {
@@ -69,7 +70,7 @@ func (fakeProvider) Generate(context.Context, detail.Request) (json.RawMessage, 
 
 func TestDetailRunsAsync(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testenv.Home(t)
 	os.MkdirAll(filepath.Join(root, "src"), 0o755)
 	os.WriteFile(filepath.Join(root, "src/a.ts"), []byte("x\nfunction f() {\n}\n"), 0o644)
 	st, _ := store.New(root)
@@ -110,7 +111,7 @@ func TestDetailRunsAsync(t *testing.T) {
 
 func TestSetupMethods(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testenv.Home(t)
 	st, _ := store.New(root)
 	in := `{"jsonrpc":"2.0","id":1,"method":"setup/status"}` + "\n" + `{"jsonrpc":"2.0","id":2,"method":"setup/testDetail"}` + "\n"
 	var out bytes.Buffer
@@ -142,7 +143,7 @@ func (answerProvider) Generate(context.Context, detail.Request) (json.RawMessage
 
 func TestAskStoresInAnnotation(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testenv.Home(t)
 	st, _ := store.New(root)
 	st.SaveAnnotation(model.Annotation{ID: "ann_1", Kind: model.KindAdded, Status: model.StatusApproved, Why: "w",
 		Anchor: model.Anchor{File: "a.ts", Range: model.Range{StartLine: 2, EndLine: 4}}})

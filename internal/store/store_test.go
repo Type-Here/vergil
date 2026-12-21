@@ -37,11 +37,13 @@ func TestRoundTripAndStatus(t *testing.T) {
 }
 
 func TestRel(t *testing.T) {
-	s, _ := New("/p/root")
-	if r := s.Rel("/p/root/src/a.ts"); r != "src/a.ts" {
+	dir := t.TempDir()
+	s, _ := New(filepath.Join(dir, "root"))
+	if r := s.Rel(filepath.Join(dir, "root", "src", "a.ts")); r != "src/a.ts" {
 		t.Fatal(r)
 	}
-	if r := s.Rel("/elsewhere/a.ts"); r != "/elsewhere/a.ts" {
+	out := filepath.Join(dir, "elsewhere", "a.ts")
+	if r := s.Rel(out); r != filepath.ToSlash(out) {
 		t.Fatal(r)
 	}
 }

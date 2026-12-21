@@ -114,25 +114,55 @@ func TestOpenAIFallsBackWithoutStructuredOutputs(t *testing.T) {
 	}
 }
 
+// TestMain lets the test binary stand in for the claude command, so that
+// TestClaudeCLI starts a real process on every platform.
+func TestMain(m *testing.M) {
+	switch os.Getenv("VERGIL_TEST_CLAUDE") {
+	case "":
+		os.Exit(m.Run())
+	case "echo": // the arguments and the prompt come back in the answer
+		prompt, _ := io.ReadAll(os.Stdin)
+		json.NewEncoder(os.Stdout).Encode(map[string]any{"is_error": false, "result": "",
+			"structured_output": map[string]any{"args": os.Args[1:], "prompt": string(prompt)}})
+	case "error":
+		os.Stdout.WriteString(`{"is_error":true,"result":"Not logged in"}`)
+	}
+	os.Exit(0)
+}
+
 func TestClaudeCLI(t *testing.T) {
-	dir := t.TempDir()
-	script := filepath.Join(dir, "claude")
-	// Echo the arguments into the answer so the test can check them.
-	os.WriteFile(script, []byte("#!/bin/sh\ncat > /dev/null\nprintf '{\"is_error\":false,\"result\":\"\",\"structured_output\":{\"summary\":\"%s\",\"lines\":[]}}' \"$*\" | tr -d '\\n'\n"), 0o755)
-	raw, err := (&ClaudeCLI{Command: script, Model: "haiku"}).Generate(context.Background(), Request{System: "sys", Prompt: "p", Schema: json.RawMessage(`{}`)})
+	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"-p --model haiku", "--tools  --strict-mcp-config --setting-sources  --disable-slash-commands", "--system-prompt sys"} {
-		if !strings.Contains(string(raw), want) {
-			t.Errorf("args %s lack %q", raw, want)
+	cli := &ClaudeCLI{Command: self, Model: "haiku"}
+	t.Setenv("VERGIL_TEST_CLAUDE", "echo")
+	raw, err := cli.Generate(context.Background(), Request{System: "sys", Prompt: "p", Schema: json.RawMessage(`{"a":"b c"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Args   []string
+		Prompt string
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(got.Args, "|")
+	for _, want := range []string{"-p|--model|haiku", "--tools||--strict-mcp-config|--setting-sources||--disable-slash-commands", `--json-schema|{"a":"b c"}|--system-prompt|sys`} {
+		if !strings.Contains(args, want) {
+			t.Errorf("args %s lack %q", args, want)
 		}
 	}
-	os.WriteFile(script, []byte("#!/bin/sh\necho '{\"is_error\":true,\"result\":\"Not logged in\"}'\n"), 0o755)
-	if _, err := (&ClaudeCLI{Command: script, Model: "haiku"}).Generate(context.Background(), Request{}); err == nil || !strings.Contains(err.Error(), "Not logged in") {
+	if got.Prompt != "p" {
+		t.Errorf("prompt %q", got.Prompt)
+	}
+	t.Setenv("VERGIL_TEST_CLAUDE", "error")
+	if _, err := cli.Generate(context.Background(), Request{}); err == nil || !strings.Contains(err.Error(), "Not logged in") {
 		t.Fatalf("error not reported: %v", err)
 	}
-	if _, err := (&ClaudeCLI{Command: filepath.Join(dir, "missing"), Model: "haiku"}).Generate(context.Background(), Request{}); err == nil || !strings.Contains(err.Error(), "not found") {
+	missing := &ClaudeCLI{Command: filepath.Join(t.TempDir(), "missing"), Model: "haiku"}
+	if _, err := missing.Generate(context.Background(), Request{}); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("missing CLI: %v", err)
 	}
 }
