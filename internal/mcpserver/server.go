@@ -15,6 +15,7 @@ import (
 	"github.com/Type-Here/vergil/internal/model"
 	"github.com/Type-Here/vergil/internal/patch"
 	"github.com/Type-Here/vergil/internal/store"
+	"github.com/Type-Here/vergil/internal/trace"
 )
 
 // Version is set by cmd/vergil.
@@ -311,6 +312,40 @@ func (s *Server) Annotate(ctx context.Context, req *mcp.CallToolRequest, in Anno
 	}, nil, nil
 }
 
+// Trace stores a guided flow written by the agent (/vergil:trace).
+func (s *Server) Trace(ctx context.Context, req *mcp.CallToolRequest, in trace.Input) (*mcp.CallToolResult, any, error) {
+	t, warnings, err := trace.Build(s.Store, in, s.Now())
+	if err != nil {
+		return nil, nil, err
+	}
+	if old, _ := s.Store.Traces(); old != nil {
+		for _, o := range old {
+			if strings.EqualFold(o.Title, t.Title) { // calling again with the same title replaces
+				t.ID = o.ID
+			}
+		}
+	}
+	if err := s.Store.SaveTrace(t); err != nil {
+		return nil, nil, fmt.Errorf("could not save the trace: %w", err)
+	}
+	branches := 0
+	for _, st := range t.Steps {
+		if len(st.Next) > 1 {
+			branches++
+		}
+	}
+	var msg strings.Builder
+	fmt.Fprintf(&msg, "Saved trace %q: %d steps, %d branch point(s). The user can follow it in the Vergil sidebar.", t.Title, len(t.Steps), branches)
+	if len(warnings) > 0 {
+		msg.WriteString("\nWarnings:\n- " + strings.Join(warnings, "\n- ") + "\nIf a symbol name is wrong, call trace again with the same title to replace the trace.")
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: msg.String()}}}, nil, nil
+}
+
+const traceDescription = "Record a guided flow through the code (for /vergil:trace): a graph of steps, each a function, method or type " +
+	"with one or two sentences, and branches where the flow splits (each next step with its condition). " +
+	"Give symbols and the text of branch lines, never line numbers: lines are computed and every symbol is verified."
+
 const annotateDescription = "Record why you made the code changes of this turn, so the user can read and approve them in their IDE. " +
 	"Call it once per turn, after your last edit and before your final reply, with one block per function, method or type " +
 	"you added, modified or removed. Lines, kind and links to the edits are computed for you."
@@ -324,7 +359,8 @@ func Instructions(language string) string {
 	}
 	return "Vergil shows the user why each code change was made, next to the code in their IDE. " +
 		"In every turn where you edit code, call annotate once, after your last edit and before your final reply. " +
-		"Write every why in " + lang + "."
+		"Write every why in " + lang + ". " +
+		"When the user asks for a guided flow (/vergil:trace), explore the code, then call trace once with the whole flow, in the same language."
 }
 
 // New builds the MCP server.
@@ -340,5 +376,10 @@ func New(st *store.Store, cfg config.Config) *mcp.Server {
 		// (Codex) can then run it without asking.
 		Annotations: &mcp.ToolAnnotations{Title: "Record why the code changed", DestructiveHint: &no, IdempotentHint: true, OpenWorldHint: &no},
 	}, srv.Annotate)
+	mcp.AddTool(m, &mcp.Tool{
+		Name:        "trace",
+		Description: traceDescription,
+		Annotations: &mcp.ToolAnnotations{Title: "Record a guided flow", DestructiveHint: &no, IdempotentHint: true, OpenWorldHint: &no},
+	}, srv.Trace)
 	return m
 }

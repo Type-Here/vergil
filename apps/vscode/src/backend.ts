@@ -2,7 +2,7 @@
 import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
-import type { Annotation, CodeDetail, DetailCheck, Prompt, QA, Range, Related, Resolved, SetupStatus, Status } from "./types";
+import type { Annotation, CodeDetail, DetailCheck, Prompt, QA, Range, Trace, TraceSummary, Related, Resolved, SetupStatus, Status } from "./types";
 
 interface Pending {
   resolve: (v: unknown) => void;
@@ -135,6 +135,28 @@ export class Backend {
   /** Asks the detail model about some lines; with an annotation id the answer is stored in it. */
   ask(p: { id?: string; file: string; text: string; block: Range; step: Range; symbol: string; question: string }): Promise<QA> {
     return this.request("lines/ask", p);
+  }
+
+  traces(): Promise<TraceSummary[]> {
+    return this.request("traces/list");
+  }
+
+  /** A trace with every step located in the files as they are now. */
+  trace(id: string): Promise<Trace> {
+    return this.request("traces/get", { id });
+  }
+
+  deleteTrace(id: string): Promise<boolean> {
+    return this.request("traces/delete", { id });
+  }
+
+  /** Writes the path followed (step ids) as a CodeTour file; returns its project path. */
+  exportTrace(id: string, path: string[]): Promise<{ path: string }> {
+    return this.request("traces/export", { id, path });
+  }
+
+  importTour(file: string): Promise<TraceSummary> {
+    return this.request("traces/import", { file });
   }
 
   setupStatus(): Promise<SetupStatus> {

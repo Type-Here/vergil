@@ -1,0 +1,37 @@
+{
+  "$schema": "https://aka.ms/codetour-schema",
+  "title": "Applying a discount to an order total",
+  "description": "applying a discount to an order total",
+  "steps": [
+    {
+      "file": "src/orders/service.ts",
+      "line": 7,
+      "title": "OrderService.checkout",
+      "description": "The entry point: it computes the subtotal, passes it with the order's optional discount to applyDiscount, then saves and returns a priced copy of the order. Any subtotal or total already on the incoming order is overwritten."
+    },
+    {
+      "file": "src/orders/order.ts",
+      "line": 20,
+      "title": "computeSubtotal",
+      "description": "Adds up price times quantity over all line items. This is the base amount the discount is taken from."
+    },
+    {
+      "file": "src/orders/order.ts",
+      "line": 7,
+      "title": "Discount",
+      "description": "The shape of the discount carried by the order: either a percentage or a fixed amount. The kind decides how value is interpreted in the next step."
+    },
+    {
+      "file": "src/orders/order.ts",
+      "line": 24,
+      "title": "applyDiscount",
+      "description": "Validates the discount, turns it into a reduction and subtracts it from the subtotal, never going below zero. Without a discount the subtotal is returned unchanged; an invalid one throws a RangeError, which checkout does not catch, so the flow ends there and nothing is saved."
+    },
+    {
+      "file": "src/orders/repository.ts",
+      "line": 11,
+      "title": "InMemoryOrderRepository.save",
+      "description": "_if there is no discount or it is valid_\n\nStores the priced order by id, so the discounted total is kept with it. This is the only OrderRepository implementation in the repo; checkout then returns the same priced order to its caller."
+    }
+  ]
+}

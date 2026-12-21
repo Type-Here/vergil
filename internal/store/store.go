@@ -202,3 +202,37 @@ func (s *Store) SetStatus(id string, st model.Status) (model.Annotation, error) 
 	a.Status = st
 	return a, s.SaveAnnotation(a)
 }
+
+// SaveTrace stores a guided flow.
+func (s *Store) SaveTrace(t model.Trace) error {
+	return writeJSON(filepath.Join(s.dir("traces"), t.ID+".json"), t)
+}
+
+// Traces returns all traces, oldest first.
+func (s *Store) Traces() ([]model.Trace, error) {
+	ts, err := readAll[model.Trace](s.dir("traces"))
+	sort.Slice(ts, func(i, j int) bool { return ts[i].ID < ts[j].ID })
+	return ts, err
+}
+
+// Trace returns one trace.
+func (s *Store) Trace(id string) (model.Trace, error) {
+	var t model.Trace
+	if strings.ContainsAny(id, `/\`) || id == "" {
+		return t, fmt.Errorf("invalid trace id %q", id)
+	}
+	b, err := os.ReadFile(filepath.Join(s.dir("traces"), id+".json"))
+	if err != nil {
+		return t, err
+	}
+	err = json.Unmarshal(b, &t)
+	return t, err
+}
+
+// DeleteTrace removes a trace.
+func (s *Store) DeleteTrace(id string) error {
+	if strings.ContainsAny(id, `/\`) || id == "" {
+		return fmt.Errorf("invalid trace id %q", id)
+	}
+	return os.Remove(filepath.Join(s.dir("traces"), id+".json"))
+}

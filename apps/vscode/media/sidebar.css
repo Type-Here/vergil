@@ -407,3 +407,109 @@ button.small {
 .test.error {
   margin-left: 0;
 }
+
+/* flows */
+.flow-icon {
+  flex: none;
+  width: 14px;
+  color: var(--accent);
+  text-align: center;
+}
+.item.flow .title.small {
+  margin: 0;
+}
+.item:hover button.icon.delete {
+  visibility: visible;
+  color: var(--muted);
+}
+.warn-text {
+  color: var(--warning);
+}
+.small-link {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.map-chain {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.map-node {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  cursor: pointer;
+}
+.map-node:hover {
+  border-color: var(--muted);
+}
+.map-node.current {
+  background: var(--accent-surface);
+  border-color: var(--accent);
+}
+.map-node.unverified {
+  border-style: dashed;
+}
+.map-n {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--muted);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  box-sizing: border-box;
+}
+.map-node.visited .map-n {
+  background: var(--muted);
+  color: var(--vscode-sideBar-background, #181818);
+  border-color: var(--muted);
+}
+.map-node.current .map-n {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1f1e1d;
+}
+.map-branch {
+  margin-left: 12px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+.map-cond {
+  font-size: 12px;
+  color: var(--accent);
+  margin: 2px 0 6px;
+}
+.map-ref {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 2px 4px;
+  cursor: pointer;
+}
+.map-ref:hover {
+  color: var(--vscode-textLink-foreground, #4daafc);
+}
+.steps.map {
+  margin: 12px 0;
+}
+.trace-foot {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  position: sticky;
+  bottom: 0;
+  padding: 10px 0 4px;
+  background: var(--vscode-sideBar-background);
+  border-top: 1px solid var(--border);
+}
+.trace-foot .caption {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  text-align: center;
+}

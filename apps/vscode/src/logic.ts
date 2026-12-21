@@ -1,7 +1,7 @@
 // UI-independent logic, unit-tested with `bun test`. Every user-visible
 // string goes through a `T` function: vscode.l10n.t in the extension, `fmt`
 // (English, no translation) in tests.
-import type { Annotation, AnchorState, DetailCheck, Kind, Prompt, QA, Related, Resolved, SetupSetting, SetupStatus } from "./types";
+import type { Annotation, AnchorState, DetailCheck, Kind, Prompt, QA, Related, Trace, TraceNext, TraceSummary, Resolved, SetupSetting, SetupStatus } from "./types";
 
 /** Translates a message and fills {0}, {1}... placeholders. */
 export type T = (message: string, ...args: Array<string | number | boolean>) => string;
@@ -227,6 +227,12 @@ export type WebviewMessage =
   | { type: "list" }
   | { type: "regenerate"; id: string }
   | { type: "connect"; agent?: "claude" | "codex" }
+  | { type: "openTrace"; id: string }
+  | { type: "deleteTrace"; id: string }
+  | { type: "traceStep"; id: string }
+  | { type: "traceBack" }
+  | { type: "exportTrace" }
+  | { type: "importTour" }
   | { type: "allowCodex" }
   | { type: "testDetail" }
   | { type: "openSettings" }
@@ -249,9 +255,37 @@ export interface SetupView {
   devPlugin?: string; // development: the plugin is loaded with --plugin-dir
 }
 
+/** A saved flow in the list. */
+export interface TraceItem {
+  id: string;
+  title: string;
+  caption: string; // "10 steps, 3 branch points"
+  warning?: string; // "2 not verified"
+}
+
+/** A node of the flow map: a step, or a link back to a step already shown. */
+export type MapNode =
+  | { kind: "step"; id: string; n: number; symbol: string; where: string; state: "current" | "visited" | "plain"; unverified: boolean; branches?: MapBranch[] }
+  | { kind: "ref"; id: string; n: number; symbol: string };
+
+export interface MapBranch {
+  condition: string;
+  nodes: MapNode[];
+}
+
+export interface TraceView {
+  title: string;
+  query?: string;
+  map: MapNode[];
+  caption: string; // "4 steps seen, 1 branch point"
+  canBack: boolean;
+}
+
 export interface SidebarState {
   setup?: SetupView;
-  mode: "list" | "lines";
+  traces?: TraceItem[];
+  trace?: TraceView;
+  mode: "list" | "lines" | "trace";
   current?: SidebarGroup;
   earlier: SidebarGroup[];
   lines?: LinesView;
@@ -326,6 +360,13 @@ export function sidebarStrings(t: T): Record<string, string> {
     approve: t("Approve"),
     noSteps: t("The detail model gave no line notes for this block."),
     connect: t("Connect an agent"),
+    flows: t("Saved flows"),
+    flow: t("Flow"),
+    exportTour: t("Export to CodeTour"),
+    importTour: t("Import from CodeTour"),
+    delete: t("Delete"),
+    flowHint: t('Ask your agent: /vergil:trace "checkout of an order"'),
+    notVerified: t("not verified"),
     askLabel: t("Question about this line"),
     askPlaceholder: t("e.g. why Math.min and not an if?"),
     ask: t("Ask"),
@@ -453,4 +494,114 @@ export function setupView(
     error: st.configError,
     devPlugin: opts.devPlugin,
   };
+}
+
+// ---- guided flows -----------------------------------------------------------
+
+export function traceItems(list: TraceSummary[], t: T): TraceItem[] {
+  return list.map((x) => ({
+    id: x.id,
+    title: x.title,
+    caption: x.branches
+      ? t("{0} steps \u00b7 {1} branch points", x.steps, x.branches)
+      : t("{0} steps", x.steps),
+    warning: x.unverified ? t("{0} not verified", x.unverified) : undefined,
+  }));
+}
+
+/**
+ * Numbers the steps in reading order (depth first, branches in order) and
+ * lays the graph out as nested branches. A step reached again (where two
+ * paths join) appears once; later it is a link back to it.
+ */
+export function traceMap(tr: Trace, current: string | undefined, visited: Set<string>): MapNode[] {
+  const byId = new Map(tr.steps.map((s) => [s.id, s]));
+  const numbers = new Map<string, number>();
+  const walk = (start: string): MapNode[] => {
+    const nodes: MapNode[] = [];
+    for (let id: string | undefined = start; id; ) {
+      const st = byId.get(id);
+      if (!st) break;
+      const seen = numbers.get(id);
+      if (seen !== undefined) {
+        nodes.push({ kind: "ref", id, n: seen, symbol: st.anchor.symbol ?? st.anchor.file });
+        break;
+      }
+      numbers.set(id, numbers.size + 1);
+      const file = st.anchor.file.split("/").pop() ?? st.anchor.file;
+      const node: MapNode = {
+        kind: "step",
+        id,
+        n: numbers.get(id)!,
+        symbol: st.anchor.symbol ?? file,
+        where: st.verified ? `${file}:${st.range.startLine}` : file,
+        state: id === current ? "current" : visited.has(id) ? "visited" : "plain",
+        unverified: !st.verified || st.state === "lost",
+      };
+      nodes.push(node);
+      const next: TraceNext[] = st.next ?? [];
+      if (next.length > 1) {
+        node.branches = next.map((n) => ({ condition: n.condition ?? "", nodes: walk(n.to) }));
+        break;
+      }
+      id = next[0]?.to;
+    }
+    return nodes;
+  };
+  return walk(tr.entry);
+}
+
+/** Step numbers in reading order, as traceMap assigns them. */
+export function traceNumbers(map: MapNode[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const visit = (nodes: MapNode[]) => {
+    for (const n of nodes) {
+      if (n.kind === "step") {
+        out.set(n.id, n.n);
+        n.branches?.forEach((b) => visit(b.nodes));
+      }
+    }
+  };
+  visit(map);
+  return out;
+}
+
+export function traceView(tr: Trace, current: string | undefined, history: string[], t: T): TraceView {
+  const visited = new Set(history);
+  const branches = tr.steps.filter((s) => (s.next?.length ?? 0) > 1 && visited.has(s.id)).length;
+  const seen = visited.size === 1 ? t("1 step seen") : t("{0} steps seen", visited.size);
+  return {
+    title: tr.title,
+    query: tr.query,
+    map: traceMap(tr, current, visited),
+    caption: branches ? `${seen} \u00b7 ${branches === 1 ? t("1 branch point") : t("{0} branch points", branches)}` : seen,
+    canBack: history.length > 1,
+  };
+}
+
+/** Markdown of the card shown next to the current step. */
+export function traceCardMarkdown(tr: Trace, stepId: string, t: T): string {
+  const st = tr.steps.find((s) => s.id === stepId);
+  if (!st) return "";
+  const numbers = traceNumbers(traceMap(tr, undefined, new Set()));
+  const byId = new Map(tr.steps.map((s) => [s.id, s]));
+  const next = st.next ?? [];
+  const head = [
+    `<span style="color:#E8B04B;background-color:#2a2618;">&nbsp;${t("Step {0} of {1}", numbers.get(stepId) ?? "?", tr.steps.length)}&nbsp;</span>`,
+    code(st.anchor.symbol ?? st.anchor.file),
+    next.length > 1 ? t("branch point") : "",
+  ].filter(Boolean);
+  const parts = [head.join(" &nbsp; "), escapeMd(st.text)];
+  if (!st.verified || st.state === "lost") parts.push(`$(warning) ${t("Not verified: this code could not be found.")}`);
+  else if (st.state === "changed") parts.push(`$(warning) ${t("The code changed since this flow was written.")}`);
+  const target = (n: TraceNext) => byId.get(n.to)?.anchor.symbol ?? n.to;
+  if (next.length > 1) {
+    parts.push(t("Which branch do you want to follow?"));
+    parts.push(next.map((n) => `[${escapeMd(n.condition ?? "")} \u2192 ${code(target(n))}](${commandUri("vergil.traceStep", n.to)})`).join(" &nbsp;\u00b7&nbsp; "));
+  } else if (next.length === 1) {
+    parts.push(`[${t("Next")} $(arrow-right) ${code(target(next[0]!))}](${commandUri("vergil.traceStep", next[0]!.to)})`);
+  } else {
+    parts.push(`${t("End of the flow.")} [${t("Export to CodeTour")}](${commandUri("vergil.exportTrace")})`);
+  }
+  return parts.join("\n\n");
 }

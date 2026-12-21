@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
+import { traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -182,5 +182,55 @@ describe("setup", () => {
     expect(ok.agents[0]).toMatchObject({ value: "connected", note: "plugin 0.1.0", state: "ok" });
     expect(setupView(status(), fmt, { devPlugin: "dev" }).open).toBe(false);
     expect(setupView(status(), fmt, { test: { ok: false, millis: 1, error: "claude not found" } }).test).toEqual({ state: "error", text: "claude not found" });
+  });
+});
+
+describe("flows", () => {
+  const step = (id: string, symbol: string, next: { to: string; condition?: string }[] = [], verified = true) => ({
+    id, text: `${symbol} text`, next, verified, state: (verified ? "aligned" : "lost") as "aligned" | "lost",
+    anchor: { file: `src/${symbol}.ts`, symbol, range: { startLine: 3, endLine: 9 } }, range: { startLine: 3, endLine: 9 },
+  });
+  // s1 -> s2 -> {valid: s3 -> s5, expired: s4 -> s5}: two paths join at s5.
+  const tr: import("./types").Trace = {
+    id: "trc_1", title: "Checkout", query: "checkout", source: "agent", entry: "s1",
+    steps: [
+      step("s1", "checkout", [{ to: "s2" }]),
+      step("s2", "validate", [{ to: "s3", condition: "valid" }, { to: "s4", condition: "expired" }]),
+      step("s3", "discount", [{ to: "s5" }]),
+      step("s4", "error", [{ to: "s5" }], false),
+      step("s5", "save"),
+    ],
+  };
+
+  test("nested map with a link where paths join", () => {
+    const map = traceMap(tr, "s2", new Set(["s1", "s2"]));
+    expect(map.map((n) => [n.kind, n.id, n.n])).toEqual([["step", "s1", 1], ["step", "s2", 2]]);
+    const s2 = map[1]!;
+    if (s2.kind !== "step") throw new Error();
+    expect(s2.state).toBe("current");
+    expect(s2.branches!.map((b) => b.condition)).toEqual(["valid", "expired"]);
+    expect(s2.branches![0]!.nodes.map((n) => [n.kind, n.id, n.n])).toEqual([["step", "s3", 3], ["step", "s5", 4]]);
+    expect(s2.branches![1]!.nodes.map((n) => [n.kind, n.id, n.n])).toEqual([["step", "s4", 5], ["ref", "s5", 4]]);
+    const s4 = s2.branches![1]!.nodes[0]!;
+    expect(s4.kind === "step" && s4.unverified && s4.where === "error.ts").toBe(true);
+  });
+
+  test("view caption and saved list", () => {
+    const v = traceView(tr, "s3", ["s1", "s2", "s3"], fmt);
+    expect(v.caption).toBe("3 steps seen \u00b7 1 branch point");
+    expect(v.canBack).toBe(true);
+    expect(traceItems([{ id: "t", title: "T", createdAt: "", source: "agent", steps: 10, branches: 3, unverified: 2 }], fmt)[0])
+      .toEqual({ id: "t", title: "T", caption: "10 steps \u00b7 3 branch points", warning: "2 not verified" });
+  });
+
+  test("card offers the branches, then next, then the end", () => {
+    const branch = traceCardMarkdown(tr, "s2", fmt);
+    expect(branch).toContain("Step 2 of 5");
+    expect(branch).toContain("branch point");
+    expect(branch).toContain(`[valid \u2192 \`discount\`](${commandUri("vergil.traceStep", "s3")})`);
+    expect(branch).toContain(`[expired \u2192 \`error\`](${commandUri("vergil.traceStep", "s4")})`);
+    expect(traceCardMarkdown(tr, "s1", fmt)).toContain(commandUri("vergil.traceStep", "s2"));
+    expect(traceCardMarkdown(tr, "s4", fmt)).toContain("Not verified");
+    expect(traceCardMarkdown(tr, "s5", fmt)).toContain(commandUri("vergil.exportTrace"));
   });
 });

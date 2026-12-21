@@ -159,3 +159,36 @@ func TestAskStoresInAnnotation(t *testing.T) {
 		t.Fatalf("stored: %+v", a)
 	}
 }
+
+func TestTraceMethods(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "a.ts"), []byte("function f() {\n  g();\n}\nfunction g() {}\n"), 0o644)
+	st, _ := store.New(root)
+	tr := model.Trace{ID: "trc_1", Title: "Flow", Source: "agent", Entry: "s1", Steps: []model.TraceStep{
+		{ID: "s1", Text: "F.", Verified: true, Next: []model.TraceNext{{To: "s2"}}, Anchor: model.Anchor{File: "a.ts", Symbol: "f", Range: model.Range{StartLine: 1, EndLine: 3}}},
+		{ID: "s2", Text: "G.", Verified: true, Anchor: model.Anchor{File: "a.ts", Symbol: "g", Range: model.Range{StartLine: 4, EndLine: 4}}},
+	}}
+	st.SaveTrace(tr)
+	call := func(method string, params any) string {
+		req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+		var out bytes.Buffer
+		(&Handler{Store: st}).Serve(bytes.NewReader(append(req, '\n')), &out)
+		return out.String()
+	}
+	if got := call("traces/list", nil); !strings.Contains(got, `"title":"Flow","createdAt"`) || !strings.Contains(got, `"steps":2,"branches":0,"unverified":0`) {
+		t.Fatalf("list: %s", got)
+	}
+	if got := call("traces/get", map[string]string{"id": "trc_1"}); !strings.Contains(got, `"state":"changed"`) && !strings.Contains(got, `"range":{"startLine":1,"endLine":3}`) {
+		t.Fatalf("get: %s", got)
+	}
+	if got := call("traces/export", map[string]string{"id": "trc_1"}); !strings.Contains(got, `"path":".tours/flow.tour"`) {
+		t.Fatalf("export: %s", got)
+	}
+	if got := call("traces/import", map[string]string{"file": ".tours/flow.tour"}); !strings.Contains(got, `"source":"codetour"`) {
+		t.Fatalf("import: %s", got)
+	}
+	call("traces/delete", map[string]string{"id": "trc_1"})
+	if ts, _ := st.Traces(); len(ts) != 1 || ts[0].Source != "codetour" {
+		t.Fatalf("after delete: %+v", ts)
+	}
+}

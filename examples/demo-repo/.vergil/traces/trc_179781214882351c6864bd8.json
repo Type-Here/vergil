@@ -1,0 +1,133 @@
+{
+  "id": "trc_179781214882351c6864bd8",
+  "title": "Applying a discount to an order total",
+  "query": "applying a discount to an order total",
+  "createdAt": "2026-12-21T00:15:48.823749431Z",
+  "source": "agent",
+  "entry": "s1",
+  "steps": [
+    {
+      "id": "s1",
+      "anchor": {
+        "file": "src/orders/service.ts",
+        "symbol": "OrderService.checkout",
+        "range": {
+          "startLine": 7,
+          "endLine": 13
+        },
+        "contentHash": "sha256:99f9f60a7a55aa595f9755e80f72c3c4a56e673370c9219566ff136453b7e500",
+        "snippet": "async checkout(order: Order): Promise\u003cOrder\u003e {\nconst subtotal = computeSubtotal(order.items);\nconst total = applyDiscount(subtotal, order.discount);"
+      },
+      "text": "The entry point: it computes the subtotal, passes it with the order's optional discount to applyDiscount, then saves and returns a priced copy of the order. Any subtotal or total already on the incoming order is overwritten.",
+      "next": [
+        {
+          "to": "s2"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "s2",
+      "anchor": {
+        "file": "src/orders/order.ts",
+        "symbol": "computeSubtotal",
+        "range": {
+          "startLine": 20,
+          "endLine": 22
+        },
+        "contentHash": "sha256:1a099903e7b8702154b27827146c70e4b1fad5436969da268127927e33443833",
+        "snippet": "export function computeSubtotal(items: LineItem[]): number {\nreturn items.reduce((sum, item) =\u003e sum + item.price * item.qty, 0);\n}"
+      },
+      "text": "Adds up price times quantity over all line items. This is the base amount the discount is taken from.",
+      "next": [
+        {
+          "to": "s3"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "s3",
+      "anchor": {
+        "file": "src/orders/order.ts",
+        "symbol": "Discount",
+        "range": {
+          "startLine": 7,
+          "endLine": 9
+        },
+        "contentHash": "sha256:4d7f2e64e3ece5bd5f2d5069d27a2cd4d4a31735ff66ac4bd9e94d21316cf2e9",
+        "snippet": "export type Discount =\n| { kind: \"percent\"; value: number }\n| { kind: \"amount\"; value: number };"
+      },
+      "text": "The shape of the discount carried by the order: either a percentage or a fixed amount. The kind decides how value is interpreted in the next step.",
+      "next": [
+        {
+          "to": "s4"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "s4",
+      "anchor": {
+        "file": "src/orders/order.ts",
+        "symbol": "applyDiscount",
+        "range": {
+          "startLine": 24,
+          "endLine": 39
+        },
+        "contentHash": "sha256:c0a041aac2c4b1f1c89a10ad014a48c27bf793b9e89bf412e0440946a9bd20ed",
+        "snippet": "export function applyDiscount(subtotal: number, discount?: Discount): number {\nif (!discount) {\nreturn subtotal;"
+      },
+      "text": "Validates the discount, turns it into a reduction and subtracts it from the subtotal, never going below zero. Without a discount the subtotal is returned unchanged; an invalid one throws a RangeError, which checkout does not catch, so the flow ends there and nothing is saved.",
+      "next": [
+        {
+          "to": "s5",
+          "condition": "if there is no discount or it is valid"
+        }
+      ],
+      "marks": [
+        {
+          "line": 3,
+          "snippet": "return subtotal;",
+          "label": "no discount"
+        },
+        {
+          "line": 6,
+          "snippet": "throw new RangeError(\"Discount value must not be negative\");",
+          "label": "negative value"
+        },
+        {
+          "line": 9,
+          "snippet": "throw new RangeError(\"Percent discount must not exceed 100\");",
+          "label": "percent over 100"
+        },
+        {
+          "line": 13,
+          "snippet": "? (subtotal * discount.value) / 100",
+          "label": "percent"
+        },
+        {
+          "line": 14,
+          "snippet": ": discount.value;",
+          "label": "fixed amount"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "s5",
+      "anchor": {
+        "file": "src/orders/repository.ts",
+        "symbol": "InMemoryOrderRepository.save",
+        "range": {
+          "startLine": 11,
+          "endLine": 13
+        },
+        "contentHash": "sha256:4eecaf972b6e828e073983223d1095ad3efa0b229e5a02a8e9b39c315022d568",
+        "snippet": "async save(order: Order): Promise\u003cvoid\u003e {\nthis.orders.set(order.id, order);\n}"
+      },
+      "text": "Stores the priced order by id, so the discounted total is kept with it. This is the only OrderRepository implementation in the repo; checkout then returns the same priced order to its caller.",
+      "verified": true
+    }
+  ]
+}

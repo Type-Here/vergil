@@ -149,3 +149,50 @@ type Prompt struct {
 
 // PromptTextMax caps the stored request text.
 const PromptTextMax = 500
+
+// TraceNext is an edge of a trace: the step that follows, and when.
+type TraceNext struct {
+	To        string `json:"to"`
+	Condition string `json:"condition,omitempty"` // set on branches: "if the coupon is valid"
+}
+
+// BranchMark labels a line of a step where a branch is taken
+// ("branch: expired"). Line is relative to the step's range.
+type BranchMark struct {
+	Line    int    `json:"line"`
+	Snippet string `json:"snippet"` // the line's text, to find it again
+	Label   string `json:"label"`
+}
+
+// TraceStep is one stop of a guided flow.
+type TraceStep struct {
+	ID       string       `json:"id"`
+	Anchor   Anchor       `json:"anchor"`
+	Text     string       `json:"text"`
+	Next     []TraceNext  `json:"next,omitempty"`
+	Marks    []BranchMark `json:"marks,omitempty"`
+	Verified bool         `json:"verified"` // the symbol was found in the file
+}
+
+// Trace is a guided flow through the code: a graph of steps, not a list,
+// because branches are where a reader gets lost.
+type Trace struct {
+	ID        string      `json:"id"`
+	Title     string      `json:"title"`
+	Query     string      `json:"query,omitempty"` // what the user asked for
+	CreatedAt time.Time   `json:"createdAt"`
+	SessionID string      `json:"sessionId,omitempty"`
+	Source    string      `json:"source"` // "agent" or "codetour"
+	Entry     string      `json:"entry"`
+	Steps     []TraceStep `json:"steps"`
+}
+
+// Step returns the step with the given id.
+func (t Trace) Step(id string) (TraceStep, bool) {
+	for _, s := range t.Steps {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return TraceStep{}, false
+}

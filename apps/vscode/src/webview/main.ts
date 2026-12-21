@@ -1,6 +1,6 @@
 // Sidebar webview: renders the state the extension sends and reports clicks.
 // It holds no logic: everything it shows is computed in logic.ts.
-import type { LinesView, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, WebviewMessage } from "../logic";
+import type { LinesView, MapNode, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, TraceView, WebviewMessage } from "../logic";
 
 declare function acquireVsCodeApi(): { postMessage(msg: unknown): void };
 
@@ -76,15 +76,87 @@ function group(g: SidebarGroup, current: boolean): HTMLElement {
   return details;
 }
 
+function flows(): HTMLElement | undefined {
+  const s = state!.strings;
+  const items = state!.traces ?? [];
+  const out = h("section", { class: "flows" }, h("div", { class: "label section" }, s.flows));
+  if (items.length === 0) out.append(h("div", { class: "meta" }, s.flowHint));
+  for (const it of items) {
+    out.append(
+      h(
+        "div",
+        { class: "item flow", onclick: () => post({ type: "openTrace", id: it.id }) },
+        h("span", { class: "flow-icon" }, "\u2933"),
+        h("div", { class: "item-text" }, h("div", { class: "title small" }, it.title), h("div", { class: "meta" }, it.caption, it.warning ? h("span", { class: "warn-text" }, ` \u00b7 ${it.warning}`) : undefined)),
+        h("button", {
+          class: "icon delete",
+          title: s.delete,
+          onclick: (e) => {
+            e.stopPropagation();
+            post({ type: "deleteTrace", id: it.id });
+          },
+        }, "\u00d7"),
+      ),
+    );
+  }
+  out.append(h("a", { class: "link small-link", onclick: () => post({ type: "importTour" }) }, s.importTour));
+  return out;
+}
+
+function mapNodes(nodes: MapNode[]): HTMLElement {
+  const s = state!.strings;
+  const box = h("div", { class: "map-chain" });
+  for (const n of nodes) {
+    if (n.kind === "ref") {
+      box.append(h("div", { class: "map-ref", onclick: () => post({ type: "traceStep", id: n.id }) }, `\u21b3 ${n.n} \u00b7 ${n.symbol}`));
+      continue;
+    }
+    box.append(
+      h(
+        "div",
+        { class: `map-node ${n.state}${n.unverified ? " unverified" : ""}`, onclick: () => post({ type: "traceStep", id: n.id }) },
+        h("span", { class: "map-n" }, String(n.n)),
+        h("div", { class: "item-text" }, h("div", { class: "symbol" }, n.symbol), h("div", { class: "meta" }, n.where, n.unverified ? h("span", { class: "warn-text" }, ` \u00b7 ${s.notVerified}`) : undefined)),
+      ),
+    );
+    for (const b of n.branches ?? []) {
+      box.append(h("div", { class: "map-branch" }, h("div", { class: "map-cond" }, b.condition), mapNodes(b.nodes)));
+    }
+  }
+  return box;
+}
+
+function traceMode(v: TraceView): HTMLElement {
+  const s = state!.strings;
+  const head = h(
+    "div",
+    { class: "lines-head" },
+    h("div", { class: "row" }, h("span", { class: "label accent" }, s.flow), h("a", { class: "link", onclick: () => post({ type: "list" }) }, `\u2190 ${s.backToList}`)),
+    h("div", { class: "title" }, v.title),
+    v.query ? h("div", { class: "meta" }, `/vergil:trace "${v.query}"`) : undefined,
+  );
+  const foot = h(
+    "div",
+    { class: "trace-foot" },
+    h("button", { class: "secondary", disabled: !v.canBack, onclick: () => post({ type: "traceBack" }) }, `\u2190 ${s.back}`),
+    h("span", { class: "caption" }, v.caption),
+    h("button", { class: "secondary", onclick: () => post({ type: "exportTrace" }) }, s.exportTour),
+  );
+  return h("div", { class: "lines" }, head, h("div", { class: "steps map" }, mapNodes(v.map)), foot);
+}
+
 function list(): HTMLElement {
   const s = state!.strings;
   if (!state!.current) {
-    return h("div", { class: "empty" }, h("p", {}, s.empty), h("button", { class: "primary", onclick: () => post({ type: "connect" }) }, s.connect));
+    const empty = h("div", { class: "empty" }, h("p", {}, s.empty), h("button", { class: "primary", onclick: () => post({ type: "connect" }) }, s.connect));
+    return state!.traces?.length ? h("div", {}, empty, flows()) : empty;
   }
   const out = h("div", {}, group(state!.current, true));
   if (state!.earlier.length) {
     out.append(h("div", { class: "label section" }, s.earlier), ...state!.earlier.map((g) => group(g, false)));
   }
+  const f = flows();
+  if (f) out.append(f);
   return out;
 }
 
@@ -202,13 +274,14 @@ function setup(v: SetupView): HTMLElement {
 
 function render(): void {
   if (!state) return;
-  const main = state.mode === "lines" && state.lines ? lines(state.lines) : list();
-  if (state.mode !== "lines" && state.setup) {
+  const main =
+    state.mode === "lines" && state.lines ? lines(state.lines) : state.mode === "trace" && state.trace ? traceMode(state.trace) : list();
+  if (state.mode === "list" && state.setup) {
     root.replaceChildren(h("div", { class: "layout" }, h("div", { class: "main" }, main), setup(state.setup)));
   } else {
     root.replaceChildren(main);
   }
-  root.querySelector(".step.active")?.scrollIntoView({ block: "nearest" });
+  root.querySelector(".step.active, .map-node.current")?.scrollIntoView({ block: "nearest" });
 }
 
 window.addEventListener("message", (e: MessageEvent<{ type: string; state?: SidebarState }>) => {

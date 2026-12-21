@@ -26,6 +26,7 @@ import (
 	"github.com/Type-Here/vergil/internal/model"
 	"github.com/Type-Here/vergil/internal/setup"
 	"github.com/Type-Here/vergil/internal/store"
+	"github.com/Type-Here/vergil/internal/trace"
 )
 
 type request struct {
@@ -205,6 +206,79 @@ func (h *Handler) ask(p askParams) (model.QA, error) {
 	return qa, nil
 }
 
+// TraceSummary is one entry of traces/list.
+type TraceSummary struct {
+	ID         string    `json:"id"`
+	Title      string    `json:"title"`
+	Query      string    `json:"query,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
+	Source     string    `json:"source"`
+	Steps      int       `json:"steps"`
+	Branches   int       `json:"branches"`
+	Unverified int       `json:"unverified"`
+}
+
+func summarize(t model.Trace) TraceSummary {
+	out := TraceSummary{ID: t.ID, Title: t.Title, Query: t.Query, CreatedAt: t.CreatedAt, Source: t.Source, Steps: len(t.Steps)}
+	for _, st := range t.Steps {
+		if len(st.Next) > 1 {
+			out.Branches++
+		}
+		if !st.Verified {
+			out.Unverified++
+		}
+	}
+	return out
+}
+
+type traceParams struct {
+	ID   string   `json:"id"`
+	Path []string `json:"path,omitempty"` // traces/export: the steps followed, in order
+	File string   `json:"file,omitempty"` // traces/import: the .tour file
+}
+
+func (h *Handler) traces(method string, params json.RawMessage) (any, error) {
+	var p traceParams
+	if len(params) > 0 && json.Unmarshal(params, &p) != nil {
+		return nil, errInvalidParams
+	}
+	switch method {
+	case "traces/list":
+		ts, err := h.Store.Traces()
+		out := []TraceSummary{}
+		for i := len(ts) - 1; i >= 0; i-- { // newest first
+			out = append(out, summarize(ts[i]))
+		}
+		return out, err
+	case "traces/import":
+		if p.File == "" {
+			return nil, errInvalidParams
+		}
+		t, err := trace.Import(h.Store, p.File, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		return summarize(t), h.Store.SaveTrace(t)
+	}
+	if p.ID == "" {
+		return nil, errInvalidParams
+	}
+	t, err := h.Store.Trace(p.ID)
+	if err != nil {
+		return nil, err
+	}
+	switch method {
+	case "traces/get":
+		return trace.Resolve(h.Store, t), nil
+	case "traces/delete":
+		return true, h.Store.DeleteTrace(p.ID)
+	case "traces/export":
+		rel, err := trace.Export(h.Store, trace.Resolve(h.Store, t), p.Path)
+		return map[string]string{"path": rel}, err
+	}
+	return nil, errMethodNotFound{method}
+}
+
 func (h *Handler) explain(id string) (model.Annotation, error) {
 	cfg, err := config.Load(h.Store.Root) // read on every call: edits apply without a restart
 	if err != nil {
@@ -307,6 +381,8 @@ func (h *Handler) call(method string, params json.RawMessage) (any, error) {
 			return nil, errInvalidParams
 		}
 		return h.ask(p)
+	case "traces/list", "traces/get", "traces/delete", "traces/export", "traces/import":
+		return h.traces(method, params)
 	case "setup/status":
 		return setup.Read(h.Store.Root, h.Version, setup.DefaultEnv()), nil
 	case "setup/testDetail":

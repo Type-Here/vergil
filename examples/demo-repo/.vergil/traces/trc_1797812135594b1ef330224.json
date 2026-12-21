@@ -1,0 +1,151 @@
+{
+  "id": "trc_1797812135594b1ef330224",
+  "title": "Checkout of an order",
+  "query": "checkout of an order",
+  "createdAt": "2026-12-21T00:15:35.594339549Z",
+  "source": "agent",
+  "entry": "s1",
+  "steps": [
+    {
+      "id": "s1",
+      "anchor": {
+        "file": "src/orders/service.ts",
+        "symbol": "OrderService.checkout",
+        "range": {
+          "startLine": 7,
+          "endLine": 13
+        },
+        "contentHash": "sha256:99f9f60a7a55aa595f9755e80f72c3c4a56e673370c9219566ff136453b7e500",
+        "snippet": "async checkout(order: Order): Promise\u003cOrder\u003e {\nconst subtotal = computeSubtotal(order.items);\nconst total = applyDiscount(subtotal, order.discount);"
+      },
+      "text": "The entry point: it receives an order and coordinates pricing, then saving. Any subtotal or total already on the incoming order is ignored and recalculated.",
+      "next": [
+        {
+          "to": "s2"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "s2",
+      "anchor": {
+        "file": "src/orders/order.ts",
+        "symbol": "computeSubtotal",
+        "range": {
+          "startLine": 20,
+          "endLine": 22
+        },
+        "contentHash": "sha256:1a099903e7b8702154b27827146c70e4b1fad5436969da268127927e33443833",
+        "snippet": "export function computeSubtotal(items: LineItem[]): number {\nreturn items.reduce((sum, item) =\u003e sum + item.price * item.qty, 0);\n}"
+      },
+      "text": "Adds up price times quantity for every line item. This is the base amount the discount is applied to; an empty order simply gives 0.",
+      "next": [
+        {
+          "to": "s3"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "s3",
+      "anchor": {
+        "file": "src/orders/order.ts",
+        "symbol": "applyDiscount",
+        "range": {
+          "startLine": 24,
+          "endLine": 39
+        },
+        "contentHash": "sha256:c0a041aac2c4b1f1c89a10ad014a48c27bf793b9e89bf412e0440946a9bd20ed",
+        "snippet": "export function applyDiscount(subtotal: number, discount?: Discount): number {\nif (!discount) {\nreturn subtotal;"
+      },
+      "text": "Turns the subtotal into the final total, validating the discount first. A valid reduction can never push the total below zero.",
+      "next": [
+        {
+          "to": "s4",
+          "condition": "if there is no discount: total equals subtotal"
+        },
+        {
+          "to": "s4",
+          "condition": "if the discount is valid: total is reduced"
+        },
+        {
+          "to": "s5",
+          "condition": "if the discount is invalid: RangeError"
+        }
+      ],
+      "marks": [
+        {
+          "line": 2,
+          "snippet": "if (!discount) {",
+          "label": "no discount"
+        },
+        {
+          "line": 5,
+          "snippet": "if (discount.value \u003c 0) {",
+          "label": "negative value"
+        },
+        {
+          "line": 8,
+          "snippet": "if (discount.kind === \"percent\" \u0026\u0026 discount.value \u003e 100) {",
+          "label": "percent over 100"
+        },
+        {
+          "line": 15,
+          "snippet": "return Math.max(0, subtotal - reduction);",
+          "label": "valid discount"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "s4",
+      "anchor": {
+        "file": "src/orders/repository.ts",
+        "symbol": "InMemoryOrderRepository.save",
+        "range": {
+          "startLine": 11,
+          "endLine": 13
+        },
+        "contentHash": "sha256:4eecaf972b6e828e073983223d1095ad3efa0b229e5a02a8e9b39c315022d568",
+        "snippet": "async save(order: Order): Promise\u003cvoid\u003e {\nthis.orders.set(order.id, order);\n}"
+      },
+      "text": "Stores the priced copy of the order by id, replacing any earlier order with the same id. The service only knows the OrderRepository interface; this in-memory version is the only implementation in the repo.",
+      "next": [
+        {
+          "to": "s6"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "s5",
+      "anchor": {
+        "file": "src/orders/service.ts",
+        "symbol": "OrderService.checkout",
+        "range": {
+          "startLine": 7,
+          "endLine": 13
+        },
+        "contentHash": "sha256:99f9f60a7a55aa595f9755e80f72c3c4a56e673370c9219566ff136453b7e500",
+        "snippet": "async checkout(order: Order): Promise\u003cOrder\u003e {\nconst subtotal = computeSubtotal(order.items);\nconst total = applyDiscount(subtotal, order.discount);"
+      },
+      "text": "Checkout does not catch the RangeError, so its promise rejects and the caller has to handle it. The error happens before the save, so nothing is stored.",
+      "verified": true
+    },
+    {
+      "id": "s6",
+      "anchor": {
+        "file": "src/orders/service.ts",
+        "symbol": "OrderService.checkout",
+        "range": {
+          "startLine": 7,
+          "endLine": 13
+        },
+        "contentHash": "sha256:99f9f60a7a55aa595f9755e80f72c3c4a56e673370c9219566ff136453b7e500",
+        "snippet": "async checkout(order: Order): Promise\u003cOrder\u003e {\nconst subtotal = computeSubtotal(order.items);\nconst total = applyDiscount(subtotal, order.discount);"
+      },
+      "text": "Once the save completes, checkout returns the priced order with its new subtotal and total. The original order object is left unchanged.",
+      "verified": true
+    }
+  ]
+}

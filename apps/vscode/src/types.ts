@@ -129,3 +129,41 @@ export interface CodeDetail {
   /** Questions asked in this session (not stored). */
   qa?: QA[];
 }
+
+/** traces/list */
+export interface TraceSummary {
+  id: string;
+  title: string;
+  query?: string;
+  createdAt: string;
+  source: "agent" | "codetour";
+  steps: number;
+  branches: number;
+  unverified: number;
+}
+
+export interface TraceNext {
+  to: string;
+  condition?: string;
+}
+
+/** A step of traces/get, with its current position. */
+export interface TraceStep {
+  id: string;
+  anchor: Anchor;
+  text: string;
+  next?: TraceNext[];
+  verified: boolean;
+  range: Range;
+  state: AnchorState;
+  markLines?: { line: number; label: string }[];
+}
+
+export interface Trace {
+  id: string;
+  title: string;
+  query?: string;
+  source: string;
+  entry: string;
+  steps: TraceStep[];
+}

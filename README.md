@@ -15,6 +15,7 @@ Claude Code + vergil plugin
                              Codex apply_patch and files changed by shell commands (git)
   Stop hook               -> reminds Claude of changed lines left without an explanation
   UserPromptSubmit hook   -> records the request, used to title its group of changes
+  skill /vergil:trace     -> asks the agent for a guided flow through the code (trace tool)
   MCP server "annotate"   -> locates each symbol, derives lines and kind (added/modified/removed)
                              from the recorded diffs, stores the explanations (.vergil/annotations/)
                  |
@@ -84,6 +85,8 @@ make vscode           # builds the extension
    /output-style vergil:guided
    ```
 3. Ask for a change, e.g. "Add coupon discounts to checkout". Explanations appear next to each changed block. The Vergil sidebar lists the changes of each request with their state; *Line by line* walks through a block step by step while the editor highlights each step. Approve each explanation once you have read it. The interface follows the VS Code display language (English and Italian).
+
+**Guided flows.** Ask your agent for a flow through the code, e.g. `/vergil:trace "checkout of an order"` in Claude Code. The agent explores the code and records the flow with the `trace` tool; Vergil locates and verifies every step. Open it from *Saved flows* in the sidebar: a map of the steps with their branches, a card next to each step's code with the branches to choose from, branch labels on the lines where the flow splits, Back, and *Export to CodeTour* for the path you followed. *Import from CodeTour* turns existing `.tours/*.tour` files into flows. The demo repository ships three flows (`examples/demo-repo/.vergil/traces/`) and their CodeTour exports (`.tours/`).
 
 More ways to read the code:
 - **Go to:** each explanation links the symbols its block calls and the places that call it, computed by the backend from a tree-sitter index of the project.

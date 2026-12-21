@@ -1,0 +1,124 @@
+{
+  "id": "trc_1797812164134b5407a283e",
+  "title": "Saving and loading an order",
+  "query": "saving and loading an order",
+  "createdAt": "2026-12-21T00:16:04.134386675Z",
+  "source": "agent",
+  "entry": "s1",
+  "steps": [
+    {
+      "id": "s1",
+      "anchor": {
+        "file": "src/orders/service.ts",
+        "symbol": "OrderService.checkout",
+        "range": {
+          "startLine": 7,
+          "endLine": 13
+        },
+        "contentHash": "sha256:99f9f60a7a55aa595f9755e80f72c3c4a56e673370c9219566ff136453b7e500",
+        "snippet": "async checkout(order: Order): Promise\u003cOrder\u003e {\nconst subtotal = computeSubtotal(order.items);\nconst total = applyDiscount(subtotal, order.discount);"
+      },
+      "text": "The only place in the repo that saves an order. It prices the order first, then awaits the save of a new copy carrying the computed subtotal and total, and returns that same copy.",
+      "next": [
+        {
+          "to": "s2"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "s2",
+      "anchor": {
+        "file": "src/orders/order.ts",
+        "symbol": "applyDiscount",
+        "range": {
+          "startLine": 24,
+          "endLine": 39
+        },
+        "contentHash": "sha256:c0a041aac2c4b1f1c89a10ad014a48c27bf793b9e89bf412e0440946a9bd20ed",
+        "snippet": "export function applyDiscount(subtotal: number, discount?: Discount): number {\nif (!discount) {\nreturn subtotal;"
+      },
+      "text": "Computes the total that will be stored, and decides whether the save happens at all: a negative discount or a percentage above 100 throws a RangeError, which checkout does not catch, so nothing is saved.",
+      "next": [
+        {
+          "to": "s3",
+          "condition": "if the discount is absent or valid"
+        }
+      ],
+      "marks": [
+        {
+          "line": 6,
+          "snippet": "throw new RangeError(\"Discount value must not be negative\");",
+          "label": "negative: not saved"
+        },
+        {
+          "line": 9,
+          "snippet": "throw new RangeError(\"Percent discount must not exceed 100\");",
+          "label": "over 100%: not saved"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "s3",
+      "anchor": {
+        "file": "src/orders/repository.ts",
+        "symbol": "OrderRepository",
+        "range": {
+          "startLine": 3,
+          "endLine": 6
+        },
+        "contentHash": "sha256:0e1cc477393dcce5c28e729ea40ab7fa6bf4a7b43ecba8c9a5fe53aa3a81d006",
+        "snippet": "export interface OrderRepository {\nsave(order: Order): Promise\u003cvoid\u003e;\nfindById(id: string): Promise\u003cOrder | undefined\u003e;"
+      },
+      "text": "The contract for storage: save an order, or find one by id. The service receives it through its constructor, so the storage behind it can change without touching checkout.",
+      "next": [
+        {
+          "to": "s4",
+          "condition": "when saving an order"
+        },
+        {
+          "to": "s5",
+          "condition": "when loading an order by id"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "s4",
+      "anchor": {
+        "file": "src/orders/repository.ts",
+        "symbol": "InMemoryOrderRepository.save",
+        "range": {
+          "startLine": 11,
+          "endLine": 13
+        },
+        "contentHash": "sha256:4eecaf972b6e828e073983223d1095ad3efa0b229e5a02a8e9b39c315022d568",
+        "snippet": "async save(order: Order): Promise\u003cvoid\u003e {\nthis.orders.set(order.id, order);\n}"
+      },
+      "text": "Puts the order in a Map under its id, replacing any earlier order with that id. It keeps a reference rather than a copy, and the data lasts only as long as this repository instance.",
+      "next": [
+        {
+          "to": "s5",
+          "condition": "when the order is later loaded by id"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "s5",
+      "anchor": {
+        "file": "src/orders/repository.ts",
+        "symbol": "InMemoryOrderRepository.findById",
+        "range": {
+          "startLine": 15,
+          "endLine": 17
+        },
+        "contentHash": "sha256:8456c2b50c402d0c5f520236e7c848741c00ef236c60d09b2ea2cacae3e00fd8",
+        "snippet": "async findById(id: string): Promise\u003cOrder | undefined\u003e {\nreturn this.orders.get(id);\n}"
+      },
+      "text": "Looks up the id in the same Map and returns the stored order object itself, or undefined if there is none, so a caller must handle the missing case. Nothing in the repo calls this method yet: loading is available but not wired into the service.",
+      "verified": true
+    }
+  ]
+}

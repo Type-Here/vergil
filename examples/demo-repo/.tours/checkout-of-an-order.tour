@@ -1,0 +1,37 @@
+{
+  "$schema": "https://aka.ms/codetour-schema",
+  "title": "Checkout of an order",
+  "description": "checkout of an order",
+  "steps": [
+    {
+      "file": "src/orders/service.ts",
+      "line": 7,
+      "title": "OrderService.checkout",
+      "description": "The entry point: it receives an order and coordinates pricing, then saving. Any subtotal or total already on the incoming order is ignored and recalculated."
+    },
+    {
+      "file": "src/orders/order.ts",
+      "line": 20,
+      "title": "computeSubtotal",
+      "description": "Adds up price times quantity for every line item. This is the base amount the discount is applied to; an empty order simply gives 0."
+    },
+    {
+      "file": "src/orders/order.ts",
+      "line": 24,
+      "title": "applyDiscount",
+      "description": "Turns the subtotal into the final total, validating the discount first. A valid reduction can never push the total below zero."
+    },
+    {
+      "file": "src/orders/repository.ts",
+      "line": 11,
+      "title": "InMemoryOrderRepository.save",
+      "description": "_if the discount is valid: total is reduced_\n\n_if there is no discount: total equals subtotal_\n\nStores the priced copy of the order by id, replacing any earlier order with the same id. The service only knows the OrderRepository interface; this in-memory version is the only implementation in the repo."
+    },
+    {
+      "file": "src/orders/service.ts",
+      "line": 7,
+      "title": "OrderService.checkout",
+      "description": "Once the save completes, checkout returns the priced order with its new subtotal and total. The original order object is left unchanged."
+    }
+  ]
+}

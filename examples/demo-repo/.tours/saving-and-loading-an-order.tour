@@ -1,0 +1,37 @@
+{
+  "$schema": "https://aka.ms/codetour-schema",
+  "title": "Saving and loading an order",
+  "description": "saving and loading an order",
+  "steps": [
+    {
+      "file": "src/orders/service.ts",
+      "line": 7,
+      "title": "OrderService.checkout",
+      "description": "The only place in the repo that saves an order. It prices the order first, then awaits the save of a new copy carrying the computed subtotal and total, and returns that same copy."
+    },
+    {
+      "file": "src/orders/order.ts",
+      "line": 24,
+      "title": "applyDiscount",
+      "description": "Computes the total that will be stored, and decides whether the save happens at all: a negative discount or a percentage above 100 throws a RangeError, which checkout does not catch, so nothing is saved."
+    },
+    {
+      "file": "src/orders/repository.ts",
+      "line": 3,
+      "title": "OrderRepository",
+      "description": "_if the discount is absent or valid_\n\nThe contract for storage: save an order, or find one by id. The service receives it through its constructor, so the storage behind it can change without touching checkout."
+    },
+    {
+      "file": "src/orders/repository.ts",
+      "line": 11,
+      "title": "InMemoryOrderRepository.save",
+      "description": "_when saving an order_\n\nPuts the order in a Map under its id, replacing any earlier order with that id. It keeps a reference rather than a copy, and the data lasts only as long as this repository instance."
+    },
+    {
+      "file": "src/orders/repository.ts",
+      "line": 15,
+      "title": "InMemoryOrderRepository.findById",
+      "description": "_when the order is later loaded by id_\n\nLooks up the id in the same Map and returns the stored order object itself, or undefined if there is none, so a caller must handle the missing case. Nothing in the repo calls this method yet: loading is available but not wired into the service."
+    }
+  ]
+}

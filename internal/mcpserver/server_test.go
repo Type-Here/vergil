@@ -238,3 +238,30 @@ func TestInstructionsCarryLanguage(t *testing.T) {
 		t.Fatalf("default: %q", got)
 	}
 }
+
+func TestTraceTool(t *testing.T) {
+	e := setup(t)
+	os.WriteFile(filepath.Join(e.root, "a.ts"), []byte(v2), 0o644)
+	args := map[string]any{"title": "Flow", "steps": []map[string]any{
+		{"id": "s1", "file": "a.ts", "symbol": "g", "text": "Start.", "next": []map[string]any{{"to": "s2"}}},
+		{"id": "s2", "file": "a.ts", "symbol": "missing", "text": "End."},
+	}}
+	res, err := e.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "trace", Arguments: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := res.Content[0].(*mcp.TextContent).Text
+	if res.IsError || !strings.Contains(text, `Saved trace "Flow": 2 steps, 0 branch point(s)`) || !strings.Contains(text, "step s2: missing not found") {
+		t.Fatalf("%v %s", res.IsError, text)
+	}
+	// Same title again: replaced, not duplicated.
+	e.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "trace", Arguments: args})
+	ts, _ := e.st.Traces()
+	if len(ts) != 1 || !ts[0].Steps[0].Verified || ts[0].Steps[1].Verified {
+		t.Fatalf("traces: %+v", ts)
+	}
+	res, _ = e.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "trace", Arguments: map[string]any{"title": "", "steps": []map[string]any{}}})
+	if !res.IsError {
+		t.Fatal("invalid trace accepted")
+	}
+}

@@ -266,7 +266,8 @@ node_modules/
 *.vsix
 
 # Vergil data of the demo project
-examples/demo-repo/.vergil/
+examples/demo-repo/.vergil/*
+!examples/demo-repo/.vergil/traces/
 !apps/vscode/.vscode/
 
 # VS Code extension packaging (scripts/package-vsix.sh copies these in temporarily)

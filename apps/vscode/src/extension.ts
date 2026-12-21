@@ -19,6 +19,11 @@ import {
   setupView,
   sidebarGroups,
   sidebarStrings,
+  traceCardMarkdown,
+  traceItems,
+  traceMap,
+  traceNumbers,
+  traceView,
   type LinesView,
   type Session,
   type SidebarState,
@@ -27,10 +32,13 @@ import {
   withVergilIgnored,
 } from "./logic";
 import { Sidebar } from "./sidebar";
-import type { Annotation, CodeDetail, DetailCheck, Prompt, Related, Resolved, SetupStatus, Status } from "./types";
+import type { Annotation, CodeDetail, DetailCheck, Prompt, Related, Resolved, SetupStatus, Status, Trace, TraceSummary } from "./types";
 
 const t = vscode.l10n.t;
-const ENABLED_COMMANDS = ["vergil.approve", "vergil.unapprove", "vergil.next", "vergil.goToSymbol", "vergil.detail", "vergil.lines", "vergil.explainAt"];
+const ENABLED_COMMANDS = [
+  "vergil.approve", "vergil.unapprove", "vergil.next", "vergil.goToSymbol", "vergil.detail", "vergil.lines", "vergil.explainAt",
+  "vergil.traceStep", "vergil.exportTrace",
+];
 
 function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): (...a: A) => void {
   let timer: NodeJS.Timeout | undefined;
@@ -81,6 +89,14 @@ class Vergil implements vscode.CodeLensProvider {
   private lines: LinesMode | undefined;
   private setup: SetupStatus | undefined;
   private detailTest: DetailCheck | "running" | undefined;
+  private traces: TraceSummary[] = [];
+  /** The flow being followed: current step and the path taken so far. */
+  private flow: { trace: Trace; current: string; history: string[] } | undefined;
+  private flowThread: vscode.CommentThread | undefined;
+  private readonly flowComments = vscode.comments.createCommentController("vergil.flow", "Vergil flow");
+  private readonly badgeDeco = vscode.window.createTextEditorDecorationType({
+    after: { color: new vscode.ThemeColor("vergil.accent"), margin: "0 0 0 1.5em", fontStyle: "normal" },
+  });
   readonly sidebar: Sidebar;
 
   private readonly lensesChanged = new vscode.EventEmitter<void>();
@@ -162,7 +178,18 @@ class Vergil implements vscode.CodeLensProvider {
     const docs = new Set(vscode.window.visibleTextEditors.map((e) => e.document));
     for (const doc of vscode.workspace.textDocuments) docs.add(doc);
     await Promise.all([...docs].map((d) => this.resolveDocument(d)));
+    await this.refreshTraces();
     await this.refreshSetup();
+  }
+
+  async refreshTraces(): Promise<void> {
+    try {
+      this.traces = await this.backend.traces();
+    } catch (e) {
+      this.log.appendLine(`traces failed: ${message(e)}`);
+    }
+    if (this.flow && !this.traces.some((x) => x.id === this.flow!.trace.id)) this.closeFlow();
+    this.updateViews();
   }
 
   /** Reads setup/status again (agents connected, effective settings). */
@@ -292,7 +319,14 @@ class Vergil implements vscode.CodeLensProvider {
 
   private sidebarState(): SidebarState {
     const groups = sidebarGroups(this.sessions, (a) => this.resolvedOf(a), this.currentId, t);
-    const state: SidebarState = { mode: "list", current: groups[0], earlier: groups.slice(1), strings: sidebarStrings(t) };
+    const state: SidebarState = {
+      mode: "list", current: groups[0], earlier: groups.slice(1), strings: sidebarStrings(t), traces: traceItems(this.traces, t),
+    };
+    if (this.flow) {
+      state.mode = "trace";
+      state.trace = traceView(this.flow.trace, this.flow.current, this.flow.history, t);
+      return state;
+    }
     if (this.setup) state.setup = setupView(this.setup, t, { test: this.detailTest, devPlugin: this.devPlugin() });
     const v = this.linesView();
     if (v) {
@@ -348,6 +382,12 @@ class Vergil implements vscode.CodeLensProvider {
   }
 
   private updateStatus(): void {
+    if (this.flow) {
+      const n = traceNumbers(traceMap(this.flow.trace, undefined, new Set())).get(this.flow.current) ?? 0;
+      this.status.text = `$(git-merge) ${t("Vergil \u00b7 flow, step {0} of {1}", n, this.flow.trace.steps.length)}`;
+      this.status.show();
+      return;
+    }
     const latest = this.sessions[0];
     if (!latest) {
       this.status.hide();
@@ -407,8 +447,21 @@ class Vergil implements vscode.CodeLensProvider {
         return this.ask(m.question);
       case "list":
         this.lines = undefined;
+        this.closeFlow();
         this.updateViews();
         return;
+      case "openTrace":
+        return this.openFlow(m.id);
+      case "deleteTrace":
+        return this.deleteFlow(m.id);
+      case "traceStep":
+        return this.flowStep(m.id);
+      case "traceBack":
+        return this.flowBack();
+      case "exportTrace":
+        return this.exportFlow();
+      case "importTour":
+        return this.importTour();
       case "connect":
         await connectAgent(this.root, this.log, m.agent);
         return this.refreshSetup();
@@ -460,6 +513,7 @@ class Vergil implements vscode.CodeLensProvider {
     if (!a) return;
     await this.reveal(id);
     const need = regenerate || !a.lineByLine?.length;
+    this.closeFlow();
     this.lines = { id, index: 0, loading: need };
     this.sidebar.show();
     this.updateViews();
@@ -484,6 +538,7 @@ class Vergil implements vscode.CodeLensProvider {
     if (!fs.existsSync(uri.fsPath)) return;
     const doc = await vscode.workspace.openTextDocument(uri);
     const id = codeId(file, line);
+    this.closeFlow();
     this.lines = { id, index: 0, loading: true };
     this.sidebar.show();
     this.updateViews();
@@ -546,8 +601,121 @@ class Vergil implements vscode.CodeLensProvider {
     this.updateViews();
   }
 
+  // ---- guided flows -------------------------------------------------------
+
+  async openFlow(id: string): Promise<void> {
+    try {
+      const trace = await this.backend.trace(id);
+      this.lines = undefined;
+      this.flow = { trace, current: trace.entry, history: [trace.entry] };
+      this.sidebar.show();
+      await this.showFlowStep();
+    } catch (e) {
+      void vscode.window.showErrorMessage(t("Vergil: could not open the flow ({0})", message(e)));
+    }
+  }
+
+  async flowStep(stepId: string): Promise<void> {
+    if (!this.flow || !this.flow.trace.steps.some((s) => s.id === stepId)) return;
+    if (this.flow.current !== stepId) this.flow.history.push(stepId);
+    this.flow.current = stepId;
+    await this.showFlowStep();
+  }
+
+  async flowBack(): Promise<void> {
+    if (!this.flow || this.flow.history.length < 2) return;
+    this.flow.history.pop();
+    this.flow.current = this.flow.history[this.flow.history.length - 1]!;
+    await this.showFlowStep();
+  }
+
+  private closeFlow(): void {
+    this.flow = undefined;
+    this.flowThread?.dispose();
+    this.flowThread = undefined;
+    for (const e of vscode.window.visibleTextEditors) e.setDecorations(this.badgeDeco, []);
+  }
+
+  /** Opens the current step's file, highlights the step and shows its card. */
+  private async showFlowStep(): Promise<void> {
+    const f = this.flow;
+    const st = f?.trace.steps.find((s) => s.id === f.current);
+    if (!f || !st) return;
+    this.flowThread?.dispose();
+    this.flowThread = undefined;
+    const uri = this.absUri(st.anchor.file);
+    if (fs.existsSync(uri.fsPath)) {
+      const doc = await vscode.workspace.openTextDocument(uri);
+      const editor = await vscode.window.showTextDocument(doc, { preview: true, preserveFocus: true });
+      const range = toVsRange(st.range);
+      editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+      const body = new vscode.MarkdownString(traceCardMarkdown(f.trace, st.id, t), true);
+      body.isTrusted = { enabledCommands: ENABLED_COMMANDS };
+      body.supportHtml = true;
+      const thread = this.flowComments.createCommentThread(uri, range, [
+        { body, mode: vscode.CommentMode.Preview, author: { name: f.trace.title, iconPath: vscode.Uri.joinPath(this.extensionUri, "media", "vergil.svg") } },
+      ]);
+      thread.canReply = false;
+      thread.label = t("Vergil flow");
+      thread.collapsibleState = vscode.CommentThreadCollapsibleState.Expanded;
+      this.flowThread = thread;
+    } else {
+      void vscode.window.showWarningMessage(t("Vergil: {0} no longer exists.", st.anchor.file));
+    }
+    this.updateViews();
+  }
+
+  private async deleteFlow(id: string): Promise<void> {
+    const title = this.traces.find((x) => x.id === id)?.title ?? id;
+    const del = t("Delete");
+    if ((await vscode.window.showWarningMessage(t("Delete the flow \"{0}\"?", title), { modal: true }, del)) !== del) return;
+    try {
+      await this.backend.deleteTrace(id);
+    } catch (e) {
+      void vscode.window.showErrorMessage(message(e));
+    }
+    await this.refreshTraces();
+  }
+
+  async exportFlow(): Promise<void> {
+    const f = this.flow;
+    if (!f) return;
+    try {
+      const { path: rel } = await this.backend.exportTrace(f.trace.id, f.history.length > 1 ? f.history : []);
+      const open = t("Open");
+      const choice = await vscode.window.showInformationMessage(t("Vergil: flow exported to {0}.", rel), open);
+      if (choice === open) await vscode.window.showTextDocument(this.absUri(rel));
+    } catch (e) {
+      void vscode.window.showErrorMessage(t("Vergil: could not export the flow ({0})", message(e)));
+    }
+  }
+
+  async importTour(): Promise<void> {
+    const found = await vscode.workspace.findFiles(".tours/**/*.tour", "**/node_modules/**", 200);
+    let file: string | undefined;
+    if (found.length) {
+      const pick = await vscode.window.showQuickPick(
+        found.map((u) => ({ label: path.basename(u.fsPath), description: this.relPath(u), uri: u })),
+        { title: t("Import from CodeTour") },
+      );
+      file = pick && this.relPath(pick.uri);
+    } else {
+      const picked = await vscode.window.showOpenDialog({ canSelectMany: false, filters: { CodeTour: ["tour"] }, defaultUri: vscode.Uri.file(this.root) });
+      file = picked?.[0] && this.relPath(picked[0]);
+    }
+    if (!file) return;
+    try {
+      const summary = await this.backend.importTour(file);
+      await this.refreshTraces();
+      await this.openFlow(summary.id);
+    } catch (e) {
+      void vscode.window.showErrorMessage(t("Vergil: could not import {0} ({1})", file, message(e)));
+    }
+  }
+
   /** Highlights the lines of the current step in the editor and scrolls to them. */
   private highlightStep(): void {
+    if (this.flow) return this.highlightFlowStep();
     const v = this.linesView();
     const file = this.linesFile();
     const st = v?.steps[v.index];
@@ -559,6 +727,25 @@ class Vergil implements vscode.CodeLensProvider {
       const range = toVsRange({ startLine: st.range[0], endLine: st.range[1] });
       editor.setDecorations(this.stepDeco, [range]);
       editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    }
+  }
+
+  /** The current flow step and its branch badges ("branch: expired"). */
+  private highlightFlowStep(): void {
+    const f = this.flow!;
+    const st = f.trace.steps.find((s) => s.id === f.current);
+    for (const editor of vscode.window.visibleTextEditors) {
+      const mine = st && this.relPath(editor.document.uri) === st.anchor.file && st.state !== "lost";
+      editor.setDecorations(this.stepDeco, mine ? [toVsRange(st.range)] : []);
+      editor.setDecorations(
+        this.badgeDeco,
+        mine
+          ? (st.markLines ?? []).map((m) => ({
+              range: new vscode.Range(m.line - 1, Number.MAX_SAFE_INTEGER, m.line - 1, Number.MAX_SAFE_INTEGER),
+              renderOptions: { after: { contentText: t("branch: {0}", m.label) } },
+            }))
+          : [],
+      );
     }
   }
 
@@ -729,6 +916,9 @@ class Vergil implements vscode.CodeLensProvider {
     this.openDeco.dispose();
     this.staleDeco.dispose();
     this.stepDeco.dispose();
+    this.badgeDeco.dispose();
+    this.flowThread?.dispose();
+    this.flowComments.dispose();
   }
 }
 
@@ -855,7 +1045,7 @@ export function activate(context: vscode.ExtensionContext): void {
     pendingDocs.set(key, setTimeout(() => void vergil.resolveDocument(doc), 300));
   };
 
-  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, ".vergil/{annotations,prompts}/*.json"));
+  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, ".vergil/{annotations,prompts,traces}/*.json"));
   context.subscriptions.push(
     log,
     backend,
@@ -879,6 +1069,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("vergil.stepPrevious", () => vergil.moveStep(-1)),
     vscode.commands.registerCommand("vergil.lines", (arg?: unknown) => vergil.lineByLine(arg)),
     vscode.commands.registerCommand("vergil.detail", (arg?: unknown) => vergil.detail(arg)),
+    vscode.commands.registerCommand("vergil.traceStep", (stepId: string) => vergil.flowStep(stepId)),
+    vscode.commands.registerCommand("vergil.openTrace", (id: string) => vergil.openFlow(id)),
+    vscode.commands.registerCommand("vergil.exportTrace", () => vergil.exportFlow()),
+    vscode.commands.registerCommand("vergil.importTour", () => vergil.importTour()),
     vscode.commands.registerCommand("vergil.explainSymbol", () => vergil.explainAtCursor()),
     vscode.commands.registerCommand("vergil.explainAt", (file: string, line: number) => vergil.explainCode(file, line)),
     vscode.commands.registerCommand("vergil.goToSymbol", (s: string, f: string, l: number) => vergil.goToSymbol(s, f, l)),
