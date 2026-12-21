@@ -2,6 +2,7 @@
 # Writes THIRD_PARTY_NOTICES.txt: the license of every Go module compiled
 # into the vergil binary (the VS Code extension bundles no third-party code).
 set -eu
+export LC_ALL=C # the same order on every machine
 cd "$(dirname "$0")/.."
 out=THIRD_PARTY_NOTICES.txt
 {

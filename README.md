@@ -127,7 +127,7 @@ make check    # tests, TypeScript type-check, version and plugin validation
 make release-local   # binary, SHA256SUMS and VSIX for this platform in dist/release
 ```
 
-**Releasing.** Set the same version in `plugin/.claude-plugin/plugin.json` and `apps/vscode/package.json` (`scripts/version.sh` checks them), regenerate the notices if dependencies changed (`make notices`), commit, then push a tag `v<version>`. The release workflow builds and tests every platform and publishes the binaries, the VSIX files and `SHA256SUMS`. Push the tag together with the version bump: until the release exists, the plugin launcher of that version cannot download its binary.
+**Releasing.** Set the same version in `plugin/.claude-plugin/plugin.json` and `apps/vscode/package.json` (`scripts/version.sh` checks them), regenerate the notices if dependencies changed (`make notices`), commit, then push a tag `v<version>`. The release workflow builds and tests every platform and publishes the binaries, the VSIX files and `SHA256SUMS`. A tag `v<version>-rc.<n>` rehearses the release: same files, published as a prerelease. Push the tag together with the version bump: until the release exists, the plugin launcher of that version cannot download its binary.
 
 Code, comments and documentation are in English and plain ASCII where possible.
 
