@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { runTrace } from "./agent";
 import { Backend, findBackend } from "./backend";
 import {
   claudeInstallCommand,
@@ -93,6 +94,7 @@ class Vergil implements vscode.CodeLensProvider {
   private traces: TraceSummary[] = [];
   /** The flow being followed: current step and the path taken so far. */
   private flow: { trace: Trace; current: string; history: string[] } | undefined;
+  private writingFlow = false;
   private flowThread: vscode.CommentThread | undefined;
   private readonly flowComments = vscode.comments.createCommentController("vergil.flow", "Vergil flow");
   private readonly badgeDeco = vscode.window.createTextEditorDecorationType({
@@ -699,31 +701,65 @@ class Vergil implements vscode.CodeLensProvider {
   }
 
   /**
-   * Asks what to follow and hands the request to the agent, which is the one
-   * that explores the code. The flow shows up in the list once it is saved.
+   * Asks what to follow, then has Claude Code explore the code and write the
+   * flow in the background. Without a connected Claude Code, it copies the
+   * command to give to the agent instead.
    */
   async newFlow(): Promise<void> {
-    const query = await vscode.window.showInputBox({
+    if (this.writingFlow) {
+      void vscode.window.showInformationMessage(t("Vergil: a flow is already being written."));
+      return;
+    }
+    const query = (await vscode.window.showInputBox({
       title: t("New flow"),
       prompt: t("What do you want to follow through the code? Your agent explores it and writes the flow."),
       placeHolder: t("e.g. checkout of an order"),
-    });
-    if (!query?.trim()) return;
-    const command = traceCommand(query);
-    await vscode.env.clipboard.writeText(command);
-    // Only where the plugin is installed: elsewhere claude does not know the
-    // command. Not on Windows, where claude can be a script that a terminal
-    // cannot start directly.
-    const setup = process.platform === "win32" ? undefined : await this.backend.setupStatus().catch(() => undefined);
-    const dev = this.devPluginDir();
-    const claude = setup?.agents.some((a) => a.id === "claude" && a.cli && (a.connected || dev));
-    const run = t("Run in a new terminal");
-    const choice = await vscode.window.showInformationMessage(
+    }))?.trim();
+    if (!query || this.writingFlow) return;
+    this.writingFlow = true;
+    try {
+      const setup = await this.backend.setupStatus().catch(() => undefined);
+      const pluginDir = this.devPluginDir();
+      if (!setup?.agents.some((a) => a.id === "claude" && a.cli && (a.connected || pluginDir))) return await this.copyTraceCommand(query);
+      await this.writeFlow(query, pluginDir);
+    } finally {
+      this.writingFlow = false;
+    }
+  }
+
+  private async writeFlow(query: string, pluginDir: string | undefined): Promise<void> {
+    const abort = new AbortController();
+    const before = new Map((await this.backend.traces().catch(() => this.traces)).map((x) => [x.id, x.createdAt]));
+    try {
+      const reply = await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: t("Vergil: Claude is exploring the code for \"{0}\"...", query), cancellable: true },
+        (_, token) => {
+          token.onCancellationRequested(() => abort.abort());
+          return runTrace(query, { root: this.root, pluginDir, signal: abort.signal });
+        },
+      );
+      this.log.appendLine(`new flow: ${reply}`);
+      await this.refreshTraces();
+      // The same title replaces a flow: same id, new date. Newest first.
+      const made = this.traces.find((x) => before.get(x.id) !== x.createdAt);
+      if (!made) throw new Error(reply);
+      const open = t("Open");
+      void vscode.window.showInformationMessage(t("Vergil: the flow \"{0}\" is ready.", made.title), open).then((c) => (c === open ? this.openFlow(made.id) : undefined));
+    } catch (e) {
+      if (abort.signal.aborted) return;
+      this.log.appendLine(`new flow failed: ${message(e)}`);
+      const copy = t("Copy the command");
+      void vscode.window
+        .showErrorMessage(t("Vergil: could not write the flow ({0})", message(e)), copy)
+        .then((c) => (c === copy ? this.copyTraceCommand(query) : undefined));
+    }
+  }
+
+  private async copyTraceCommand(query: string): Promise<void> {
+    await vscode.env.clipboard.writeText(traceCommand(query));
+    void vscode.window.showInformationMessage(
       t("Vergil: command copied. Paste it into Claude Code in this folder; the flow appears in the sidebar when it is ready."),
-      ...(claude ? [run] : []),
     );
-    if (choice !== run) return;
-    vscode.window.createTerminal({ name: t("Vergil flow"), cwd: this.root, shellPath: "claude", shellArgs: [...(dev ? ["--plugin-dir", dev] : []), command] }).show();
   }
 
   async importTour(): Promise<void> {
