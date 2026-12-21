@@ -34,6 +34,7 @@
   "command.previous": "Spiegazione precedente",
   "command.stepNext": "Passo successivo (riga per riga)",
   "command.stepPrevious": "Passo precedente (riga per riga)",
+  "command.newTrace": "Nuovo flusso",
   "command.importTour": "Importa un tour CodeTour come flusso",
   "command.exportTrace": "Esporta il flusso in CodeTour",
   "command.traceStep": "Vai al passo del flusso",

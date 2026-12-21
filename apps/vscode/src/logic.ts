@@ -233,6 +233,7 @@ export type WebviewMessage =
   | { type: "traceBack" }
   | { type: "exportTrace" }
   | { type: "importTour" }
+  | { type: "newTrace" }
   | { type: "allowCodex" }
   | { type: "testDetail" }
   | { type: "openSettings" }
@@ -364,6 +365,7 @@ export function sidebarStrings(t: T): Record<string, string> {
     flow: t("Flow"),
     exportTour: t("Export to CodeTour"),
     importTour: t("Import from CodeTour"),
+    newFlow: t("New flow"),
     delete: t("Delete"),
     flowHint: t('Ask your agent: /vergil:trace "checkout of an order"'),
     notVerified: t("not verified"),
@@ -579,6 +581,11 @@ export function traceView(tr: Trace, current: string | undefined, history: strin
   };
 }
 
+/** The command that asks the agent for a flow, for the text the user typed. */
+export function traceCommand(query: string): string {
+  return `/vergil:trace "${query.trim().replace(/\s+/g, " ").replace(/"/g, "'")}"`;
+}
+
 /** Markdown of the card shown next to the current step. */
 export function traceCardMarkdown(tr: Trace, stepId: string, t: T): string {
   const st = tr.steps.find((s) => s.id === stepId);
@@ -596,8 +603,16 @@ export function traceCardMarkdown(tr: Trace, stepId: string, t: T): string {
   else if (st.state === "changed") parts.push(`$(warning) ${t("The code changed since this flow was written.")}`);
   const target = (n: TraceNext) => byId.get(n.to)?.anchor.symbol ?? n.to;
   if (next.length > 1) {
-    parts.push(t("Which branch do you want to follow?"));
-    parts.push(next.map((n) => `[${escapeMd(n.condition ?? "")} \u2192 ${code(target(n))}](${commandUri("vergil.traceStep", n.to)})`).join(" &nbsp;\u00b7&nbsp; "));
+    parts.push(`**${t("Which branch do you want to follow?")}**`);
+    // One branch per line: side by side they read as a single link.
+    parts.push(
+      next
+        .map((n) => {
+          const link = `[$(arrow-right) ${numbers.get(n.to) ?? "?"} \u00b7 ${code(target(n))}](${commandUri("vergil.traceStep", n.to)})`;
+          return n.condition ? `- **${escapeMd(n.condition)}** &nbsp; ${link}` : `- ${link}`;
+        })
+        .join("\n"),
+    );
   } else if (next.length === 1) {
     parts.push(`[${t("Next")} $(arrow-right) ${code(target(next[0]!))}](${commandUri("vergil.traceStep", next[0]!.to)})`);
   } else {

@@ -33,6 +33,7 @@
       { "command": "vergil.toggle", "title": "%command.toggle%", "category": "Vergil" },
       { "command": "vergil.goToSymbol", "title": "%command.goToSymbol%", "category": "Vergil" },
       { "command": "vergil.connect", "title": "%command.connect%", "category": "Vergil", "icon": "$(plug)" },
+      { "command": "vergil.newTrace", "title": "%command.newTrace%", "category": "Vergil", "icon": "$(add)" },
       { "command": "vergil.importTour", "title": "%command.importTour%", "category": "Vergil", "icon": "$(cloud-download)" },
       { "command": "vergil.exportTrace", "title": "%command.exportTrace%", "category": "Vergil", "icon": "$(export)" },
       { "command": "vergil.traceStep", "title": "%command.traceStep%", "category": "Vergil" },

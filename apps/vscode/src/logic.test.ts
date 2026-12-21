@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
+import { traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -227,10 +227,14 @@ describe("flows", () => {
     const branch = traceCardMarkdown(tr, "s2", fmt);
     expect(branch).toContain("Step 2 of 5");
     expect(branch).toContain("branch point");
-    expect(branch).toContain(`[valid \u2192 \`discount\`](${commandUri("vergil.traceStep", "s3")})`);
-    expect(branch).toContain(`[expired \u2192 \`error\`](${commandUri("vergil.traceStep", "s4")})`);
+    expect(branch).toContain(`- **valid** &nbsp; [$(arrow-right) 3 \u00b7 \`discount\`](${commandUri("vergil.traceStep", "s3")})\n- **expired** `);
+    expect(branch).toContain(`\`error\`](${commandUri("vergil.traceStep", "s4")})`);
     expect(traceCardMarkdown(tr, "s1", fmt)).toContain(commandUri("vergil.traceStep", "s2"));
     expect(traceCardMarkdown(tr, "s4", fmt)).toContain("Not verified");
     expect(traceCardMarkdown(tr, "s5", fmt)).toContain(commandUri("vergil.exportTrace"));
+  });
+
+  test("the command for a new flow quotes what the user typed", () => {
+    expect(traceCommand('  save  an "order" ')).toBe("/vergil:trace \"save an 'order'\"");
   });
 });

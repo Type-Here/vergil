@@ -132,6 +132,8 @@ export interface CodeDetail {
 
 /** traces/list */
 export interface TraceSummary {
+  /** traces/import: the tour was already among the saved flows. */
+  existing?: boolean;
   id: string;
   title: string;
   query?: string;

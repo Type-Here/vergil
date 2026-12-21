@@ -216,6 +216,8 @@ type TraceSummary struct {
 	Steps      int       `json:"steps"`
 	Branches   int       `json:"branches"`
 	Unverified int       `json:"unverified"`
+	// Existing: traces/import found the tour among the saved flows.
+	Existing bool `json:"existing,omitempty"`
 }
 
 func summarize(t model.Trace) TraceSummary {
@@ -254,11 +256,15 @@ func (h *Handler) traces(method string, params json.RawMessage) (any, error) {
 		if p.File == "" {
 			return nil, errInvalidParams
 		}
-		t, err := trace.Import(h.Store, p.File, time.Now())
+		t, existing, err := trace.Import(h.Store, p.File, time.Now())
 		if err != nil {
 			return nil, err
 		}
-		return summarize(t), h.Store.SaveTrace(t)
+		out := summarize(t)
+		if out.Existing = existing; existing {
+			return out, nil
+		}
+		return out, h.Store.SaveTrace(t)
 	}
 	if p.ID == "" {
 		return nil, errInvalidParams

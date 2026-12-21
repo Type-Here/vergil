@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,7 +51,7 @@ func ToTour(r Resolved, path []string) Tour {
 			if prev, ok := byID[path[i-1]]; ok {
 				for _, n := range prev.Next {
 					if n.To == id && n.Condition != "" {
-						desc = "_" + n.Condition + "_\n\n" + desc
+						desc = withCondition(n.Condition, desc)
 					}
 				}
 			}
@@ -58,6 +59,10 @@ func ToTour(r Resolved, path []string) Tour {
 		tour.Steps = append(tour.Steps, TourStep{File: st.Anchor.File, Line: st.Range.StartLine, Title: st.Anchor.Symbol, Description: desc})
 	}
 	return tour
+}
+
+func withCondition(condition, text string) string {
+	return "_" + condition + "_\n\n" + text
 }
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
@@ -90,17 +95,78 @@ func Export(s *store.Store, r Resolved, path []string) (string, error) {
 }
 
 // Import reads a CodeTour file and turns it into a linear trace: each step
-// is anchored to the declaration that contains its line.
-func Import(s *store.Store, tourPath string, now time.Time) (model.Trace, error) {
+// is anchored to the declaration that contains its line. It does not save
+// the trace. A tour that is already among the saved flows gives no second
+// copy: one exported from a flow returns that flow (existing is true), one
+// imported before returns a fresh reading under the same id.
+func Import(s *store.Store, tourPath string, now time.Time) (t model.Trace, existing bool, err error) {
+	t, tour, err := readTour(s, tourPath, now)
+	if err != nil {
+		return model.Trace{}, false, err
+	}
+	saved, err := s.Traces()
+	if err != nil {
+		return model.Trace{}, false, err
+	}
+	for _, o := range saved {
+		if o.Source != "codetour" && comesFrom(tour, o) {
+			return o, true, nil
+		}
+	}
+	for _, o := range saved {
+		if o.Source == "codetour" && (o.TourFile == t.TourFile || o.TourFile == "" && comesFrom(tour, o)) {
+			t.ID, t.CreatedAt = o.ID, o.CreatedAt
+			break
+		}
+	}
+	return t, false, nil
+}
+
+// comesFrom reports whether the tour is an unedited export of a path
+// through the trace. Lines are ignored: they move with the code.
+func comesFrom(tour Tour, t model.Trace) bool {
+	if tour.Title != t.Title || tour.Description != t.Query || len(tour.Steps) == 0 {
+		return false
+	}
+	conditions := map[string]bool{}
+	for _, st := range t.Steps {
+		for _, n := range st.Next {
+			conditions[strings.TrimSpace(withCondition(n.Condition, ""))] = true
+		}
+	}
+	for _, ts := range tour.Steps {
+		if !slices.ContainsFunc(t.Steps, func(st model.TraceStep) bool {
+			if st.Anchor.File != ts.File {
+				return false
+			}
+			// Several conditions head the text when branches meet again.
+			head, ok := strings.CutSuffix(strings.TrimSpace(ts.Description), strings.TrimSpace(st.Text))
+			if !ok {
+				return false
+			}
+			for _, c := range strings.Split(strings.TrimSpace(head), "\n\n") {
+				if c != "" && !conditions[c] {
+					return false
+				}
+			}
+			return true
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+func readTour(s *store.Store, tourPath string, now time.Time) (model.Trace, Tour, error) {
 	b, err := os.ReadFile(s.Abs(s.Rel(tourPath)))
 	if err != nil {
-		return model.Trace{}, err
+		return model.Trace{}, Tour{}, err
 	}
 	var tour Tour
 	if err := json.Unmarshal(b, &tour); err != nil {
-		return model.Trace{}, fmt.Errorf("%s is not a CodeTour file: %v", tourPath, err)
+		return model.Trace{}, Tour{}, fmt.Errorf("%s is not a CodeTour file: %v", tourPath, err)
 	}
-	t := model.Trace{ID: store.NewID("trc_"), Title: tour.Title, Query: tour.Description, CreatedAt: now.UTC(), Source: "codetour"}
+	t := model.Trace{ID: store.NewID("trc_"), Title: tour.Title, Query: tour.Description, CreatedAt: now.UTC(), Source: "codetour", TourFile: s.Rel(tourPath)}
 	if t.Title == "" {
 		t.Title = strings.TrimSuffix(filepath.Base(tourPath), filepath.Ext(tourPath))
 	}
@@ -132,8 +198,8 @@ func Import(s *store.Store, tourPath string, now time.Time) (model.Trace, error)
 		t.Steps = append(t.Steps, st)
 	}
 	if len(t.Steps) == 0 {
-		return model.Trace{}, fmt.Errorf("%s has no steps with a file and a line", tourPath)
+		return model.Trace{}, Tour{}, fmt.Errorf("%s has no steps with a file and a line", tourPath)
 	}
 	t.Entry = t.Steps[0].ID
-	return t, nil
+	return t, tour, nil
 }

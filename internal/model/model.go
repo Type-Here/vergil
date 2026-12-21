@@ -182,7 +182,8 @@ type Trace struct {
 	Query     string      `json:"query,omitempty"` // what the user asked for
 	CreatedAt time.Time   `json:"createdAt"`
 	SessionID string      `json:"sessionId,omitempty"`
-	Source    string      `json:"source"` // "agent" or "codetour"
+	Source    string      `json:"source"`             // "agent" or "codetour"
+	TourFile  string      `json:"tourFile,omitempty"` // the .tour file it was imported from
 	Entry     string      `json:"entry"`
 	Steps     []TraceStep `json:"steps"`
 }

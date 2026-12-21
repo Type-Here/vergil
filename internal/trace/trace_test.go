@@ -118,13 +118,38 @@ func TestCodeTourRoundTrip(t *testing.T) {
 			t.Errorf("tour lacks %s:\n%s", want, b)
 		}
 	}
-	back, err := Import(s, rel, time.Now())
-	if err != nil {
+	back, existing, err := Import(s, rel, time.Now())
+	if err != nil || existing {
 		t.Fatal(err)
 	}
 	if back.Source != "codetour" || len(back.Steps) != 3 || back.Steps[0].Anchor.Symbol != "checkout" || !back.Steps[1].Verified ||
 		back.Steps[0].Next[0].To != "s2" || back.Steps[2].Verified {
 		t.Fatalf("imported: %+v", back)
+	}
+	// Imported again after an edit: same flow, new text.
+	s.SaveTrace(back)
+	os.WriteFile(filepath.Join(s.Root, rel), []byte(strings.Replace(string(b), "Rejected.", "Refused.", 1)), 0o644)
+	again, existing, err := Import(s, rel, time.Now())
+	if err != nil || existing || again.ID != back.ID || !strings.Contains(again.Steps[2].Text, "Refused.") {
+		t.Fatalf("again: %v %v %+v", err, existing, again)
+	}
+	// The flow it was exported from wins, unless the tour was edited.
+	s.SaveTrace(tr)
+	if got, existing, _ := Import(s, rel, time.Now()); existing || got.ID != back.ID {
+		t.Fatalf("edited tour: %v %s", existing, got.ID)
+	}
+	os.WriteFile(filepath.Join(s.Root, rel), b, 0o644)
+	if got, existing, _ := Import(s, rel, time.Now()); !existing || got.ID != tr.ID {
+		t.Fatalf("own export: %v %s", existing, got.ID)
+	}
+	// Two branches that meet at the same step: both conditions head its text.
+	tr.Steps[1].Next = append(tr.Steps[1].Next, model.TraceNext{To: "s4", Condition: "missing"})
+	s.SaveTrace(tr)
+	if _, err := Export(s, Resolve(s, tr), []string{"s1", "s2", "s4"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, existing, _ := Import(s, rel, time.Now()); !existing || got.ID != tr.ID {
+		t.Fatalf("own export, branches meeting: %v %s", existing, got.ID)
 	}
 	if Slug("Checkout di un ordine!") != "checkout-di-un-ordine" {
 		t.Fatal(Slug("Checkout di un ordine!"))

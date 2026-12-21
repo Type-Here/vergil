@@ -184,10 +184,15 @@ func TestTraceMethods(t *testing.T) {
 	if got := call("traces/export", map[string]string{"id": "trc_1"}); !strings.Contains(got, `"path":".tours/flow.tour"`) {
 		t.Fatalf("export: %s", got)
 	}
-	if got := call("traces/import", map[string]string{"file": ".tours/flow.tour"}); !strings.Contains(got, `"source":"codetour"`) {
-		t.Fatalf("import: %s", got)
+	if got := call("traces/import", map[string]string{"file": ".tours/flow.tour"}); !strings.Contains(got, `"id":"trc_1"`) || !strings.Contains(got, `"existing":true`) {
+		t.Fatalf("import of an exported flow: %s", got)
 	}
 	call("traces/delete", map[string]string{"id": "trc_1"})
+	for range 2 { // the second import replaces the first
+		if got := call("traces/import", map[string]string{"file": ".tours/flow.tour"}); !strings.Contains(got, `"source":"codetour"`) || strings.Contains(got, "existing") {
+			t.Fatalf("import: %s", got)
+		}
+	}
 	if ts, _ := st.Traces(); len(ts) != 1 || ts[0].Source != "codetour" {
 		t.Fatalf("after delete: %+v", ts)
 	}

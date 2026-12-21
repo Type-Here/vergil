@@ -76,10 +76,14 @@ function group(g: SidebarGroup, current: boolean): HTMLElement {
   return details;
 }
 
-function flows(): HTMLElement | undefined {
+function flows(): HTMLElement {
   const s = state!.strings;
   const items = state!.traces ?? [];
-  const out = h("section", { class: "flows" }, h("div", { class: "label section" }, s.flows));
+  const out = h(
+    "section",
+    { class: "flows" },
+    h("div", { class: "row label section" }, h("span", {}, s.flows), h("a", { class: "link", onclick: () => post({ type: "newTrace" }) }, `+ ${s.newFlow}`)),
+  );
   if (items.length === 0) out.append(h("div", { class: "meta" }, s.flowHint));
   for (const it of items) {
     out.append(
@@ -149,14 +153,13 @@ function list(): HTMLElement {
   const s = state!.strings;
   if (!state!.current) {
     const empty = h("div", { class: "empty" }, h("p", {}, s.empty), h("button", { class: "primary", onclick: () => post({ type: "connect" }) }, s.connect));
-    return state!.traces?.length ? h("div", {}, empty, flows()) : empty;
+    return h("div", {}, empty, flows());
   }
   const out = h("div", {}, group(state!.current, true));
   if (state!.earlier.length) {
     out.append(h("div", { class: "label section" }, s.earlier), ...state!.earlier.map((g) => group(g, false)));
   }
-  const f = flows();
-  if (f) out.append(f);
+  out.append(flows());
   return out;
 }
 

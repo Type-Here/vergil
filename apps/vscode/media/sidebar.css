@@ -409,6 +409,17 @@ button.small {
 }
 
 /* flows */
+.flows .row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.flows .row .link {
+  font-weight: 400;
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+}
 .flow-icon {
   flex: none;
   width: 14px;

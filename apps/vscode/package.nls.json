@@ -34,6 +34,7 @@
   "command.previous": "Previous Explanation",
   "command.stepNext": "Next Line-by-Line Step",
   "command.stepPrevious": "Previous Line-by-Line Step",
+  "command.newTrace": "New Flow",
   "command.importTour": "Import a CodeTour Tour as a Flow",
   "command.exportTrace": "Export the Flow to CodeTour",
   "command.traceStep": "Go to Flow Step",

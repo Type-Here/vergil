@@ -20,6 +20,7 @@ import {
   sidebarGroups,
   sidebarStrings,
   traceCardMarkdown,
+  traceCommand,
   traceItems,
   traceMap,
   traceNumbers,
@@ -203,11 +204,16 @@ class Vergil implements vscode.CodeLensProvider {
   }
 
   /** Development layout: the plugin comes from plugin/ next to the binary. */
-  private devPlugin(): string | undefined {
+  private devPluginDir(): string | undefined {
     const parts = this.binary.split(/[\\/]/);
     const i = parts.lastIndexOf("build");
     if (i < 1 || parts[i - 1] !== "plugin") return undefined;
-    return t("Development build: start Claude Code with claude --plugin-dir {0}", parts.slice(0, i).join(path.sep));
+    return parts.slice(0, i).join(path.sep);
+  }
+
+  private devPlugin(): string | undefined {
+    const dir = this.devPluginDir();
+    return dir && t("Development build: start Claude Code with claude --plugin-dir {0}", dir);
   }
 
   async resolveDocument(doc: vscode.TextDocument): Promise<void> {
@@ -460,6 +466,8 @@ class Vergil implements vscode.CodeLensProvider {
         return this.flowBack();
       case "exportTrace":
         return this.exportFlow();
+      case "newTrace":
+        return this.newFlow();
       case "importTour":
         return this.importTour();
       case "connect":
@@ -690,6 +698,34 @@ class Vergil implements vscode.CodeLensProvider {
     }
   }
 
+  /**
+   * Asks what to follow and hands the request to the agent, which is the one
+   * that explores the code. The flow shows up in the list once it is saved.
+   */
+  async newFlow(): Promise<void> {
+    const query = await vscode.window.showInputBox({
+      title: t("New flow"),
+      prompt: t("What do you want to follow through the code? Your agent explores it and writes the flow."),
+      placeHolder: t("e.g. checkout of an order"),
+    });
+    if (!query?.trim()) return;
+    const command = traceCommand(query);
+    await vscode.env.clipboard.writeText(command);
+    // Only where the plugin is installed: elsewhere claude does not know the
+    // command. Not on Windows, where claude can be a script that a terminal
+    // cannot start directly.
+    const setup = process.platform === "win32" ? undefined : await this.backend.setupStatus().catch(() => undefined);
+    const dev = this.devPluginDir();
+    const claude = setup?.agents.some((a) => a.id === "claude" && a.cli && (a.connected || dev));
+    const run = t("Run in a new terminal");
+    const choice = await vscode.window.showInformationMessage(
+      t("Vergil: command copied. Paste it into Claude Code in this folder; the flow appears in the sidebar when it is ready."),
+      ...(claude ? [run] : []),
+    );
+    if (choice !== run) return;
+    vscode.window.createTerminal({ name: t("Vergil flow"), cwd: this.root, shellPath: "claude", shellArgs: [...(dev ? ["--plugin-dir", dev] : []), command] }).show();
+  }
+
   async importTour(): Promise<void> {
     const found = await vscode.workspace.findFiles(".tours/**/*.tour", "**/node_modules/**", 200);
     let file: string | undefined;
@@ -708,6 +744,7 @@ class Vergil implements vscode.CodeLensProvider {
       const summary = await this.backend.importTour(file);
       await this.refreshTraces();
       await this.openFlow(summary.id);
+      if (summary.existing) void vscode.window.showInformationMessage(t("Vergil: \"{0}\" is already among your flows.", summary.title));
     } catch (e) {
       void vscode.window.showErrorMessage(t("Vergil: could not import {0} ({1})", file, message(e)));
     }
@@ -1072,6 +1109,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("vergil.traceStep", (stepId: string) => vergil.flowStep(stepId)),
     vscode.commands.registerCommand("vergil.openTrace", (id: string) => vergil.openFlow(id)),
     vscode.commands.registerCommand("vergil.exportTrace", () => vergil.exportFlow()),
+    vscode.commands.registerCommand("vergil.newTrace", () => vergil.newFlow()),
     vscode.commands.registerCommand("vergil.importTour", () => vergil.importTour()),
     vscode.commands.registerCommand("vergil.explainSymbol", () => vergil.explainAtCursor()),
     vscode.commands.registerCommand("vergil.explainAt", (file: string, line: number) => vergil.explainCode(file, line)),
