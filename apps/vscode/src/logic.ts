@@ -252,6 +252,8 @@ export type WebviewMessage =
   | { type: "importTour" }
   | { type: "newTrace" }
   | { type: "exportRequest"; id: string }
+  | { type: "removeExplanation"; id: string }
+  | { type: "removeRequest"; id: string }
   | { type: "overview"; id: string }
   | { type: "overviewItem"; index: number }
   | { type: "overviewRegenerate" }
@@ -506,6 +508,8 @@ export function sidebarStrings(t: T): Record<string, string> {
     flow: t("Flow"),
     exportTour: t("Export to CodeTour"),
     exportRequest: t("Export to Markdown"),
+    remove: t("Remove"),
+    removeExplanation: t("Remove the explanation"),
     overview: t("Overview"),
     overviewLoading: t("Reading the code to explain how it fits together..."),
     readingOrder: t("Reading order"),

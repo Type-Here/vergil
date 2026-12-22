@@ -39,6 +39,8 @@
       { "command": "vergil.overview", "title": "%command.overview%", "category": "Vergil", "icon": "$(book)" },
       { "command": "vergil.overviewFile", "title": "%command.overviewFile%", "category": "Vergil", "icon": "$(book)" },
       { "command": "vergil.overviewRequest", "title": "%command.overviewRequest%", "category": "Vergil", "icon": "$(book)" },
+      { "command": "vergil.removeExplanation", "title": "%command.removeExplanation%", "category": "Vergil", "icon": "$(trash)" },
+      { "command": "vergil.removeFileExplanations", "title": "%command.removeFileExplanations%", "category": "Vergil", "icon": "$(trash)" },
       { "command": "vergil.toggleStepMode", "title": "%command.toggleStepMode%", "category": "Vergil", "icon": "$(debug-pause)" },
       { "command": "vergil.requestChanges", "title": "%command.requestChanges%", "category": "Vergil", "icon": "$(comment)" },
       { "command": "vergil.newTrace", "title": "%command.newTrace%", "category": "Vergil", "icon": "$(add)" },
@@ -60,7 +62,11 @@
         { "command": "vergil.overview", "when": "resourceScheme == file", "group": "vergil@2" }
       ],
       "explorer/context": [
-        { "command": "vergil.overviewFile", "when": "resourceScheme == file && !explorerResourceIsFolder", "group": "vergil@1" }
+        { "command": "vergil.overviewFile", "when": "resourceScheme == file && !explorerResourceIsFolder", "group": "vergil@1" },
+        { "command": "vergil.removeFileExplanations", "when": "resourceScheme == file && !explorerResourceIsFolder", "group": "vergil@2" }
+      ],
+      "comments/comment/title": [
+        { "command": "vergil.removeExplanation", "when": "commentController == vergil", "group": "inline" }
       ],
       "commandPalette": [
         { "command": "vergil.stepNext", "when": "vergil.linesMode" },

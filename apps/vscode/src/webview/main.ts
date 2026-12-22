@@ -54,6 +54,16 @@ function item(it: SidebarItem): HTMLElement {
       }, "\u2713"),
     );
   }
+  row.append(
+    h("button", {
+      class: "icon delete",
+      title: s.removeExplanation,
+      onclick: (e) => {
+        e.stopPropagation();
+        post({ type: "removeExplanation", id: it.id });
+      },
+    }, "\u00d7"),
+  );
   return row;
 }
 
@@ -65,6 +75,8 @@ function requestLinks(g: SidebarGroup): HTMLElement {
     h("a", { class: "link small-link", onclick: () => post({ type: "overview", id: g.id }) }, s.overview),
     " \u00b7 ",
     h("a", { class: "link small-link", onclick: () => post({ type: "exportRequest", id: g.id }) }, s.exportRequest),
+    " \u00b7 ",
+    h("a", { class: "link small-link", onclick: () => post({ type: "removeRequest", id: g.id }) }, s.remove),
   );
 }
 

@@ -446,6 +446,15 @@ func (h *Handler) call(method string, params json.RawMessage) (any, error) {
 			ps = []model.Prompt{}
 		}
 		return ps, err
+	case "annotations/delete":
+		var p struct {
+			IDs []string `json:"ids"`
+		}
+		if json.Unmarshal(params, &p) != nil || len(p.IDs) == 0 {
+			return nil, errInvalidParams
+		}
+		n, err := h.Store.DeleteAnnotations(p.IDs)
+		return map[string]int{"deleted": n}, err
 	case "annotations/detail":
 		var p struct {
 			ID string `json:"id"`

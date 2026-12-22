@@ -520,7 +520,9 @@ class Vergil implements vscode.CodeLensProvider {
     );
     body.isTrusted = { enabledCommands: ENABLED_COMMANDS };
     body.supportHtml = true;
-    const comment: vscode.Comment = {
+    // Comment menus pass this object back to the command: vergilId names the explanation.
+    const comment: vscode.Comment & { vergilId: string } = {
+      vergilId: a.id,
       body,
       mode: vscode.CommentMode.Preview,
       author: { name: "Vergil", iconPath: vscode.Uri.joinPath(this.extensionUri, "media", "vergil.svg") },
@@ -719,6 +721,10 @@ class Vergil implements vscode.CodeLensProvider {
         return this.openFlow(m.id);
       case "deleteTrace":
         return this.deleteFlow(m.id);
+      case "removeExplanation":
+        return this.removeExplanation(m.id);
+      case "removeRequest":
+        return this.removeRequestExplanations(m.id);
       case "traceStep":
         return this.flowStep(m.id);
       case "traceBack":
@@ -1023,6 +1029,51 @@ class Vergil implements vscode.CodeLensProvider {
       void vscode.window.showErrorMessage(message(e));
     }
     await this.refreshTraces();
+  }
+
+  /** Removes one explanation: the one given, else the one at the cursor, else the current one. */
+  async removeExplanation(arg?: unknown): Promise<void> {
+    const id = this.requireId(arg);
+    const a = id ? this.annotations.get(id) : undefined;
+    if (a) await this.removeExplanations([a.id], t("Remove the explanation of {0}?", a.anchor.symbol || a.anchor.file));
+  }
+
+  /** Removes every explanation of a request. */
+  async removeRequestExplanations(sessionId: string): Promise<void> {
+    const s = this.sessions.find((x) => x.id === sessionId);
+    if (!s) return;
+    const title = s.title || t("Changes of {0}", s.startedAt ? new Date(s.startedAt).toLocaleString() : "");
+    const ids = s.annotations.map((a) => a.id);
+    await this.removeExplanations(ids, ids.length === 1 ? t("Remove the explanation of \"{0}\"?", title) : t("Remove the {0} explanations of \"{1}\"?", ids.length, title));
+  }
+
+  /** Removes every explanation in a file: the one given, else the open one. */
+  async removeFileExplanations(uri?: vscode.Uri): Promise<void> {
+    const target = uri ?? vscode.window.activeTextEditor?.document.uri;
+    const file = target && this.relPath(target);
+    if (!file) {
+      void vscode.window.showInformationMessage(t("Vergil: open a file of this project first."));
+      return;
+    }
+    const ids = [...this.annotations.values()].filter((a) => a.anchor.file === file).map((a) => a.id);
+    if (ids.length === 0) {
+      void vscode.window.showInformationMessage(t("Vergil: {0} has no explanations.", file));
+      return;
+    }
+    await this.removeExplanations(ids, ids.length === 1 ? t("Remove the explanation in {0}?", file) : t("Remove the {0} explanations in {1}?", ids.length, file));
+  }
+
+  private async removeExplanations(ids: string[], question: string): Promise<void> {
+    const remove = t("Remove");
+    const detail = t("The code stays as it is: only the explanations go.");
+    if ((await vscode.window.showWarningMessage(question, { modal: true, detail }, remove)) !== remove) return;
+    try {
+      await this.backend.deleteAnnotations(ids);
+    } catch (e) {
+      void vscode.window.showErrorMessage(message(e));
+    }
+    if (this.currentId && ids.includes(this.currentId)) this.currentId = undefined;
+    await this.refreshAll();
   }
 
   async exportFlow(): Promise<void> {
@@ -1436,7 +1487,9 @@ async function allowCodexAnnotate(log: vscode.OutputChannel): Promise<void> {
 
 /** Commands get an annotation id from links, lenses and the sidebar. */
 function idFrom(arg: unknown): string | undefined {
-  return typeof arg === "string" ? arg : undefined;
+  if (typeof arg === "string") return arg;
+  const id = (arg as { vergilId?: unknown } | undefined)?.vergilId;
+  return typeof id === "string" ? id : undefined;
 }
 
 function pickRoot(): string | undefined {
@@ -1505,6 +1558,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("vergil.exportTrace", () => vergil.exportFlow()),
     vscode.commands.registerCommand("vergil.exportRequest", () => vergil.exportRequest()),
     vscode.commands.registerCommand("vergil.quiz", (arg?: unknown) => vergil.quiz(arg)),
+    vscode.commands.registerCommand("vergil.removeExplanation", (arg?: unknown) => vergil.removeExplanation(arg)),
+    vscode.commands.registerCommand("vergil.removeFileExplanations", (uri?: vscode.Uri) => vergil.removeFileExplanations(uri instanceof vscode.Uri ? uri : undefined)),
     vscode.commands.registerCommand("vergil.explanations", () => vergil.chooseExplanations()),
     vscode.commands.registerCommand("vergil.overview", () => vergil.fileOverview(undefined, true)),
     vscode.commands.registerCommand("vergil.overviewFile", (uri?: vscode.Uri) => vergil.fileOverview(uri instanceof vscode.Uri ? uri : undefined, false)),

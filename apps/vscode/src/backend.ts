@@ -146,6 +146,11 @@ export class Backend {
     return this.request("traces/get", { id });
   }
 
+  /** Removes explanations; the code and the recorded edits stay. */
+  deleteAnnotations(ids: string[]): Promise<{ deleted: number }> {
+    return this.request("annotations/delete", { ids });
+  }
+
   deleteTrace(id: string): Promise<boolean> {
     return this.request("traces/delete", { id });
   }

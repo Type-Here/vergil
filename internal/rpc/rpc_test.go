@@ -295,3 +295,28 @@ func TestOverviewMethods(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDeleteAnnotations(t *testing.T) {
+	st, _ := store.New(t.TempDir())
+	for _, id := range []string{"ann_1", "ann_2", "ann_3"} {
+		st.SaveAnnotation(model.Annotation{ID: id, Status: model.StatusPending})
+	}
+	call := func(params string) string {
+		var out bytes.Buffer
+		(&Handler{Store: st}).Serve(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"annotations/delete","params":`+params+"}\n"), &out)
+		return out.String()
+	}
+	if got := call(`{"ids":[]}`); !strings.Contains(got, "invalid params") {
+		t.Fatalf("no ids: %s", got)
+	}
+	if got := call(`{"ids":["../x"]}`); !strings.Contains(got, "invalid annotation id") {
+		t.Fatalf("path: %s", got)
+	}
+	// A missing id is skipped: another window may have removed it.
+	if got := call(`{"ids":["ann_1","ann_3","ann_9"]}`); !strings.Contains(got, `"deleted":2`) {
+		t.Fatalf("delete: %s", got)
+	}
+	if as, _ := st.Annotations(); len(as) != 1 || as[0].ID != "ann_2" {
+		t.Fatalf("left: %+v", as)
+	}
+}

@@ -195,6 +195,27 @@ func (s *Store) Annotation(id string) (model.Annotation, error) {
 	return a, err
 }
 
+// DeleteAnnotations removes annotations by id and returns how many it
+// removed. Ids that do not exist are skipped: another window may have
+// removed them first. The code and the recorded edits stay.
+func (s *Store) DeleteAnnotations(ids []string) (int, error) {
+	n := 0
+	for _, id := range ids {
+		if id == "" || strings.ContainsAny(id, `/\`) {
+			return n, fmt.Errorf("invalid annotation id %q", id)
+		}
+		err := os.Remove(filepath.Join(s.dir("annotations"), id+".json"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
 // ReadState reads a small state file directly under .vergil/.
 func (s *Store) ReadState(name string, v any) error {
 	b, err := os.ReadFile(s.dir(name))

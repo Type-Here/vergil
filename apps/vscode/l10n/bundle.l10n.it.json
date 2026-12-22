@@ -207,5 +207,14 @@
   "Reading the code to explain how it fits together...": "Leggo il codice per spiegare come si tengono insieme le parti...",
   "Reading order": "Ordine di lettura",
   "Vergil: open a file of this project first.": "Vergil: apri prima un file di questo progetto.",
-  "this request has no explanations": "questa richiesta non ha spiegazioni"
+  "this request has no explanations": "questa richiesta non ha spiegazioni",
+  "Remove": "Rimuovi",
+  "Remove the explanation": "Rimuovi la spiegazione",
+  "Remove the explanation of {0}?": "Rimuovere la spiegazione di {0}?",
+  "Remove the explanation of \"{0}\"?": "Rimuovere la spiegazione di \"{0}\"?",
+  "Remove the {0} explanations of \"{1}\"?": "Rimuovere le {0} spiegazioni di \"{1}\"?",
+  "Remove the explanation in {0}?": "Rimuovere la spiegazione in {0}?",
+  "Remove the {0} explanations in {1}?": "Rimuovere le {0} spiegazioni in {1}?",
+  "The code stays as it is: only the explanations go.": "Il codice resta com'\u00e8: si tolgono solo le spiegazioni.",
+  "Vergil: {0} has no explanations.": "Vergil: {0} non ha spiegazioni."
 }

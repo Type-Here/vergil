@@ -47,5 +47,7 @@
   "command.explanations": "Scegli quali modifiche spiega l'agente",
   "command.overview": "Panoramica del tipo o del file al cursore",
   "command.overviewFile": "Panoramica di questo file",
-  "command.overviewRequest": "Panoramica di una richiesta"
+  "command.overviewRequest": "Panoramica di una richiesta",
+  "command.removeExplanation": "Rimuovi spiegazione",
+  "command.removeFileExplanations": "Rimuovi le spiegazioni di questo file"
 }
