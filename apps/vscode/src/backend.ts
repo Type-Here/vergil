@@ -180,6 +180,15 @@ export class Backend {
     return this.request("annotations/setStatus", { id, status, feedback });
   }
 
+  /** Writes a new comprehension question with the detail model (seconds). */
+  quiz(id: string): Promise<Annotation> {
+    return this.request("annotations/quiz", { id });
+  }
+
+  answerQuiz(id: string, index: number, choice: number): Promise<Annotation> {
+    return this.request("annotations/answerQuiz", { id, index, choice });
+  }
+
   /** Step mode: the agent stops at each change until the user answers. */
   stepMode(): Promise<{ enabled: boolean }> {
     return this.request("step/get");

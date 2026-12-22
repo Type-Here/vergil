@@ -93,6 +93,7 @@ make vscode           # builds the extension
 More ways to read the code:
 - **Go to:** each explanation links the symbols its block calls and the places that call it, computed by the backend from a tree-sitter index of the project.
 - **Explain This Function** (editor context menu, or the sparkle next to a linked symbol): a line-by-line walkthrough of any function, also unchanged ones, cached by content.
+- **Quiz me:** a multiple-choice question about what a changed block does, written by the detail model when you ask for it. Answer it in the sidebar to see whether you were right, why, and the lines that show it; *Another question* asks about something else. It is optional: approval never depends on it.
 - **Question about this line:** in the line-by-line mode, ask about the current step; the answer is kept with the explanation.
 - **Setup** (bottom of the Vergil sidebar): which agents are connected, the effective language and detail model with where they are set, and a test of the detail model.
 - **Keyboard:** `Ctrl+Alt+V` (`Cmd+Alt+V` on macOS), then `N`/`P` next/previous explanation, `A` approve, `L` line by line, `E` explain the function at the cursor, `Down`/`Up` next/previous step.

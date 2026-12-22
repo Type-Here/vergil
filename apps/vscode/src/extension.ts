@@ -22,6 +22,8 @@ import {
   sidebarStrings,
   traceCardMarkdown,
   traceCommand,
+  currentQuiz,
+  quizView,
   awaiting,
   stepView,
   traceItems,
@@ -41,7 +43,7 @@ import type { Annotation, CodeDetail, DetailCheck, Prompt, Related, Resolved, Se
 const t = vscode.l10n.t;
 const ENABLED_COMMANDS = [
   "vergil.approve", "vergil.unapprove", "vergil.next", "vergil.goToSymbol", "vergil.detail", "vergil.lines", "vergil.explainAt",
-  "vergil.traceStep", "vergil.exportTrace", "vergil.requestChanges",
+  "vergil.traceStep", "vergil.exportTrace", "vergil.requestChanges", "vergil.quiz",
 ];
 
 function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): (...a: A) => void {
@@ -97,6 +99,8 @@ class Vergil implements vscode.CodeLensProvider {
   /** The flow being followed: current step and the path taken so far. */
   private flow: { trace: Trace; current: string; history: string[] } | undefined;
   private writingFlow = false;
+  /** Quiz mode: the annotation and the question shown (index in its quizzes). */
+  private quizMode: { id: string; index?: number; loading: boolean; error?: string } | undefined;
   private stepOn = false;
   /** Explanations already on screen or known at startup: step mode opens only new ones. */
   private seen: Set<string> | undefined;
@@ -183,6 +187,7 @@ class Vergil implements vscode.CodeLensProvider {
       }
     }
     if (this.lines && !this.annotations.has(this.lines.id)) this.lines = undefined;
+    if (this.quizMode && !this.annotations.has(this.quizMode.id)) this.quizMode = undefined;
     const docs = new Set(vscode.window.visibleTextEditors.map((e) => e.document));
     for (const doc of vscode.workspace.textDocuments) docs.add(doc);
     await Promise.all([...docs].map((d) => this.resolveDocument(d)));
@@ -397,6 +402,14 @@ class Vergil implements vscode.CodeLensProvider {
       state.trace = traceView(this.flow.trace, this.flow.current, this.flow.history, t);
       return state;
     }
+    if (this.quizMode) {
+      const a = this.annotations.get(this.quizMode.id);
+      if (a) {
+        state.mode = "quiz";
+        state.quiz = quizView(a, this.quizMode, !!this.resolvedOf(a)?.quizStale, t);
+        return state;
+      }
+    }
     if (this.setup) state.setup = setupView(this.setup, t, { test: this.detailTest, devPlugin: this.devPlugin() });
     const v = this.linesView();
     if (v) {
@@ -523,6 +536,7 @@ class Vergil implements vscode.CodeLensProvider {
         return this.ask(m.question);
       case "list":
         this.lines = undefined;
+        this.quizMode = undefined;
         this.closeFlow();
         this.updateViews();
         return;
@@ -540,6 +554,12 @@ class Vergil implements vscode.CodeLensProvider {
         return this.setStepMode(m.on);
       case "requestChanges":
         return this.requestChanges(m.id);
+      case "quiz":
+        return this.openQuiz(m.id);
+      case "quizAnswer":
+        return this.answerQuiz(m.choice);
+      case "quizAnother":
+        return this.openQuiz(this.quizMode?.id ?? "", true);
       case "newTrace":
         return this.newFlow();
       case "importTour":
@@ -596,6 +616,7 @@ class Vergil implements vscode.CodeLensProvider {
     await this.reveal(id);
     const need = regenerate || !a.lineByLine?.length;
     this.closeFlow();
+    this.quizMode = undefined;
     this.lines = { id, index: 0, loading: need };
     this.sidebar.show();
     this.updateViews();
@@ -621,6 +642,7 @@ class Vergil implements vscode.CodeLensProvider {
     const doc = await vscode.workspace.openTextDocument(uri);
     const id = codeId(file, line);
     this.closeFlow();
+    this.quizMode = undefined;
     this.lines = { id, index: 0, loading: true };
     this.sidebar.show();
     this.updateViews();
@@ -646,6 +668,55 @@ class Vergil implements vscode.CodeLensProvider {
       return;
     }
     await this.explainCode(rel, editor.selection.active.line + 1);
+  }
+
+  /** Quiz mode: shows the open question of a block, or writes a new one. */
+  async openQuiz(id: string, another = false): Promise<void> {
+    const a = this.annotations.get(id);
+    if (!a || a.kind === "removed") return;
+    await this.reveal(id, true);
+    this.lines = undefined;
+    this.closeFlow();
+    const open = another ? undefined : currentQuiz(a.quizzes, !!this.resolvedOf(a)?.quizStale);
+    if (open) {
+      this.quizMode = { id, index: a.quizzes!.indexOf(open), loading: false };
+      this.sidebar.show();
+      this.updateViews();
+      return;
+    }
+    this.quizMode = { id, loading: true };
+    this.sidebar.show();
+    this.updateViews();
+    try {
+      const updated = await this.backend.quiz(id);
+      this.annotations.set(id, updated);
+      this.regroup();
+      if (this.quizMode?.id === id) this.quizMode = { id, index: (updated.quizzes?.length ?? 1) - 1, loading: false };
+    } catch (err) {
+      this.log.appendLine(`quiz ${id}: ${message(err)}`);
+      if (this.quizMode?.id === id) this.quizMode = { id, loading: false, error: message(err) };
+    }
+    const doc = vscode.workspace.textDocuments.find((d) => this.relPath(d.uri) === a.anchor.file);
+    if (doc) await this.resolveDocument(doc); // quizStale
+    this.updateViews();
+  }
+
+  private async answerQuiz(choice: number): Promise<void> {
+    const m = this.quizMode;
+    if (!m || m.index === undefined) return;
+    try {
+      const updated = await this.backend.answerQuiz(m.id, m.index, choice);
+      this.annotations.set(m.id, updated);
+      this.regroup();
+    } catch (err) {
+      m.error = message(err);
+    }
+    this.updateViews();
+  }
+
+  async quiz(arg?: unknown): Promise<void> {
+    const id = this.requireId(arg);
+    if (id) await this.openQuiz(id);
   }
 
   /** Asks the detail model about the current step's lines. */
@@ -689,6 +760,7 @@ class Vergil implements vscode.CodeLensProvider {
     try {
       const trace = await this.backend.trace(id);
       this.lines = undefined;
+    this.quizMode = undefined;
       this.flow = { trace, current: trace.entry, history: [trace.entry] };
       this.sidebar.show();
       await this.showFlowStep();
@@ -861,6 +933,7 @@ class Vergil implements vscode.CodeLensProvider {
   /** Highlights the lines of the current step in the editor and scrolls to them. */
   private highlightStep(): void {
     if (this.flow) return this.highlightFlowStep();
+    if (this.quizMode) return this.highlightQuizLines();
     const v = this.linesView();
     const file = this.linesFile();
     const st = v?.steps[v.index];
@@ -870,6 +943,25 @@ class Vergil implements vscode.CodeLensProvider {
         continue;
       }
       const range = toVsRange({ startLine: st.range[0], endLine: st.range[1] });
+      editor.setDecorations(this.stepDeco, [range]);
+      editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    }
+  }
+
+  /** Once a question is answered, the lines that hold its answer. */
+  private highlightQuizLines(): void {
+    const m = this.quizMode!;
+    const a = this.annotations.get(m.id);
+    const q = m.index !== undefined ? a?.quizzes?.[m.index] : undefined;
+    const r = a && this.resolvedOf(a);
+    const show = a && q?.lines && q.chosen !== undefined && r && r.state !== "lost";
+    for (const editor of vscode.window.visibleTextEditors) {
+      if (!show || this.relPath(editor.document.uri) !== a.anchor.file) {
+        editor.setDecorations(this.stepDeco, []);
+        continue;
+      }
+      const start = r.range.startLine;
+      const range = toVsRange({ startLine: start + q.lines![0] - 1, endLine: start + q.lines![1] - 1 });
       editor.setDecorations(this.stepDeco, [range]);
       editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
     }
@@ -1217,6 +1309,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("vergil.traceStep", (stepId: string) => vergil.flowStep(stepId)),
     vscode.commands.registerCommand("vergil.openTrace", (id: string) => vergil.openFlow(id)),
     vscode.commands.registerCommand("vergil.exportTrace", () => vergil.exportFlow()),
+    vscode.commands.registerCommand("vergil.quiz", (arg?: unknown) => vergil.quiz(arg)),
     vscode.commands.registerCommand("vergil.requestChanges", (arg?: unknown) => vergil.requestChanges(arg)),
     vscode.commands.registerCommand("vergil.toggleStepMode", () => vergil.toggleStepMode()),
     vscode.commands.registerCommand("vergil.newTrace", () => vergil.newFlow()),

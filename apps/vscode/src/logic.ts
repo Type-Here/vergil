@@ -1,7 +1,7 @@
 // UI-independent logic, unit-tested with `bun test`. Every user-visible
 // string goes through a `T` function: vscode.l10n.t in the extension, `fmt`
 // (English, no translation) in tests.
-import type { Annotation, AnchorState, DetailCheck, Kind, Prompt, QA, Related, Trace, TraceNext, TraceSummary, Resolved, SetupSetting, SetupStatus } from "./types";
+import type { Annotation, AnchorState, Quiz, DetailCheck, Kind, Prompt, QA, Related, Trace, TraceNext, TraceSummary, Resolved, SetupSetting, SetupStatus } from "./types";
 
 /** Translates a message and fills {0}, {1}... placeholders. */
 export type T = (message: string, ...args: Array<string | number | boolean>) => string;
@@ -147,7 +147,13 @@ export function explanationMarkdown(
     });
     parts.push(`${label(t("Related"))} &nbsp; ${links.join(" \u00b7 ")}`);
   }
-  const lines = a.kind === "removed" ? [] : [`[$(list-ordered) ${t("Line by line")}](${commandUri("vergil.lines", a.id)})`];
+  const lines =
+    a.kind === "removed"
+      ? []
+      : [
+          `[$(list-ordered) ${t("Line by line")}](${commandUri("vergil.lines", a.id)})`,
+          `[$(mortar-board) ${t("Quiz me")}](${commandUri("vergil.quiz", a.id)})`,
+        ];
   const approve =
     a.status === "approved"
       ? [`$(pass-filled) ${t("Approved")}`, `[${t("Undo")}](${commandUri("vergil.unapprove", a.id)})`]
@@ -242,6 +248,9 @@ export type WebviewMessage =
   | { type: "exportTrace" }
   | { type: "importTour" }
   | { type: "newTrace" }
+  | { type: "quiz"; id: string }
+  | { type: "quizAnswer"; choice: number }
+  | { type: "quizAnother" }
   | { type: "stepMode"; on: boolean }
   | { type: "requestChanges"; id: string }
   | { type: "allowCodex" }
@@ -310,12 +319,67 @@ export function stepView(on: boolean, sessions: Session[], currentId: string | u
   return { on, waiting: a && { id: a.id, symbol: a.anchor.symbol || a.anchor.file.split("/").pop() || t("(top level)") } };
 }
 
+/** The quiz mode of the sidebar: one question at a time. */
+export interface QuizView {
+  id: string;
+  symbol: string;
+  loading: boolean;
+  error?: string;
+  question?: string;
+  choices: string[];
+  chosen?: number;
+  answer?: number; // shown once answered
+  explanation?: string;
+  stale: boolean; // the code changed after the question was written
+  caption: string; // "Question 2 \u00b7 1 right so far"
+}
+
+/**
+ * The question to show: the newest, unless it is answered or about older
+ * code, in which case a new one is needed (undefined).
+ */
+export function currentQuiz(quizzes: Quiz[] | undefined, stale: boolean): Quiz | undefined {
+  const q = quizzes?.[quizzes.length - 1];
+  return q && q.chosen === undefined && !stale ? q : undefined;
+}
+
+export function quizView(
+  a: Annotation,
+  m: { index?: number; loading: boolean; error?: string },
+  stale: boolean,
+  t: T,
+): QuizView {
+  const all = a.quizzes ?? [];
+  const q = m.index !== undefined ? all[m.index] : undefined;
+  const answered = all.filter((x) => x.chosen !== undefined);
+  const right = answered.filter((x) => x.chosen === x.answer).length;
+  const done = q?.chosen !== undefined;
+  return {
+    id: a.id,
+    symbol: a.anchor.symbol || a.anchor.file,
+    loading: m.loading,
+    error: m.error,
+    question: q?.question,
+    choices: q?.choices ?? [],
+    chosen: q?.chosen,
+    answer: done ? q!.answer : undefined,
+    explanation: done ? q!.explanation : undefined,
+    stale: !!q && stale && m.index === all.length - 1,
+    caption: q
+      ? answered.length
+        ? t("Question {0} \u00b7 {1} of {2} answered right", (m.index ?? 0) + 1, right, answered.length)
+        : t("Question {0}", (m.index ?? 0) + 1)
+      : "",
+  };
+}
+
 export interface SidebarState {
   step?: StepView;
   setup?: SetupView;
   traces?: TraceItem[];
   trace?: TraceView;
-  mode: "list" | "lines" | "trace";
+  mode: "list" | "lines" | "trace" | "quiz";
+  quiz?: QuizView;
   current?: SidebarGroup;
   earlier: SidebarGroup[];
   lines?: LinesView;
@@ -397,6 +461,13 @@ export function sidebarStrings(t: T): Record<string, string> {
     exportTour: t("Export to CodeTour"),
     importTour: t("Import from CodeTour"),
     newFlow: t("New flow"),
+    quiz: t("Quiz me"),
+    quizLoading: t("Writing a question about this code..."),
+    quizRight: t("Right."),
+    quizWrong: t("Not quite."),
+    quizAnother: t("Another question"),
+    quizStale: t("The code changed after this question."),
+    quizHint: t("Optional: it does not affect approval."),
     stepMode: t("Step mode"),
     stepOff: t("Turn it on to have the agent stop after each change until you approve it."),
     stepOn: t("The agent stops after each change until you approve it."),

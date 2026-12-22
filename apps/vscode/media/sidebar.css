@@ -580,3 +580,59 @@ button.switch.on span {
   border-color: var(--warning);
   background: var(--warning);
 }
+
+/* quiz */
+.quiz-question {
+  margin: 4px 8px 12px;
+  font-size: 14px;
+  line-height: 21px;
+}
+button.choice {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  width: calc(100% - 16px);
+  margin: 0 8px 6px;
+  padding: 8px 10px;
+  text-align: left;
+  background: var(--card);
+  color: var(--vscode-foreground);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+}
+button.choice:hover:not([disabled]) {
+  border-color: var(--accent);
+}
+button.choice[disabled] {
+  cursor: default;
+  opacity: 1;
+  color: var(--vscode-foreground);
+}
+.choice-key {
+  flex: none;
+  font-family: var(--mono);
+  color: var(--muted);
+}
+button.choice.right {
+  border-color: var(--approved);
+}
+button.choice.right .choice-key {
+  color: var(--approved);
+}
+button.choice.wrong {
+  border-color: var(--warning);
+}
+button.choice.dim {
+  opacity: 0.6;
+}
+.quiz-result {
+  margin: 6px 8px 10px;
+  padding-left: 10px;
+  border-left: 3px solid var(--approved);
+  line-height: 19px;
+}
+.quiz-result.wrong {
+  border-left-color: var(--warning);
+}

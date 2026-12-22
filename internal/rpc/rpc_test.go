@@ -226,3 +226,21 @@ func TestStepMethods(t *testing.T) {
 		t.Fatalf("approval must clear the feedback: %+v", a)
 	}
 }
+
+func TestAnswerQuiz(t *testing.T) {
+	st, _ := store.New(t.TempDir())
+	st.SaveAnnotation(model.Annotation{ID: "ann_1", Quizzes: []model.Quiz{{Question: "Q", Choices: []string{"a", "b", "c"}, Answer: 1}}})
+	call := func(params string) string {
+		var out bytes.Buffer
+		(&Handler{Store: st}).Serve(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"annotations/answerQuiz","params":`+params+"}\n"), &out)
+		return out.String()
+	}
+	if got := call(`{"id":"ann_1","index":0,"choice":3}`); !strings.Contains(got, "invalid params") {
+		t.Fatal(got)
+	}
+	call(`{"id":"ann_1","index":0,"choice":2}`)
+	call(`{"id":"ann_1","index":0,"choice":1}`) // a second try does not change the answer
+	if a, _ := st.Annotation("ann_1"); a.Quizzes[0].Chosen == nil || *a.Quizzes[0].Chosen != 2 {
+		t.Fatalf("%+v", a.Quizzes[0])
+	}
+}

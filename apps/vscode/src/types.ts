@@ -46,6 +46,19 @@ export interface DetailInfo {
   contentHash: string;
 }
 
+/** A comprehension question on a block; lines relative to the block. */
+export interface Quiz {
+  question: string;
+  choices: string[];
+  answer: number;
+  explanation: string;
+  lines?: [number, number];
+  chosen?: number;
+  model: string;
+  at: string;
+  contentHash: string;
+}
+
 export interface Annotation {
   id: string;
   createdAt: string;
@@ -64,6 +77,7 @@ export interface Annotation {
   detail?: DetailInfo;
   qa?: QA[];
   status: Status;
+  quizzes?: Quiz[];
   /** The correction the user asked for, with status "changes". */
   feedback?: string;
 }
@@ -74,6 +88,7 @@ export interface Resolved {
   state: AnchorState;
   /** The on-demand detail explains a different version of the block. */
   detailStale?: boolean;
+  quizStale?: boolean;
 }
 
 /** A user request, recorded by the UserPromptSubmit hook. */

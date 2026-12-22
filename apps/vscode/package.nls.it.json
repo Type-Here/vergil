@@ -34,6 +34,7 @@
   "command.previous": "Spiegazione precedente",
   "command.stepNext": "Passo successivo (riga per riga)",
   "command.stepPrevious": "Passo precedente (riga per riga)",
+  "command.quiz": "Mettimi alla prova su questa modifica",
   "command.toggleStepMode": "Attiva o disattiva la modalit\u00e0 a passi",
   "command.requestChanges": "Chiedi una correzione (modalit\u00e0 a passi)",
   "command.newTrace": "Nuovo flusso",

@@ -63,6 +63,8 @@ type Resolved struct {
 	State anchor.State `json:"state"`
 	// DetailStale: the on-demand detail explains a different version of the block.
 	DetailStale bool `json:"detailStale,omitempty"`
+	// QuizStale: the newest question is about a different version of the block.
+	QuizStale bool `json:"quizStale,omitempty"`
 }
 
 type Handler struct {
@@ -81,7 +83,7 @@ func (h *Handler) projectIndex() *index.Index {
 }
 
 // slow methods run in their own goroutine so they do not hold up the others.
-var slow = map[string]bool{"annotations/detail": true, "setup/testDetail": true, "annotations/related": true, "symbols/explain": true, "lines/ask": true}
+var slow = map[string]bool{"annotations/detail": true, "annotations/quiz": true, "setup/testDetail": true, "annotations/related": true, "symbols/explain": true, "lines/ask": true}
 
 // DetailCheck is the answer of setup/testDetail.
 type DetailCheck struct {
@@ -352,6 +354,12 @@ func (h *Handler) call(method string, params json.RawMessage) (any, error) {
 						res.DetailStale = anchor.Hash(lines[r.Range.StartLine-1:r.Range.EndLine]) != a.Detail.ContentHash
 					}
 				}
+				if n := len(a.Quizzes); n > 0 && r.State != anchor.Lost {
+					lines := anchor.Lines(p.Text)
+					if r.Range.EndLine <= len(lines) {
+						res.QuizStale = anchor.Hash(lines[r.Range.StartLine-1:r.Range.EndLine]) != a.Quizzes[n-1].ContentHash
+					}
+				}
 				out = append(out, res)
 			}
 		}
@@ -414,6 +422,41 @@ func (h *Handler) call(method string, params json.RawMessage) (any, error) {
 			return nil, errInvalidParams
 		}
 		return h.explain(p.ID)
+	case "annotations/quiz":
+		var p struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(params, &p) != nil || p.ID == "" {
+			return nil, errInvalidParams
+		}
+		e, err := h.explainer()
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), detailTimeout)
+		defer cancel()
+		return e.Quiz(ctx, p.ID)
+	case "annotations/answerQuiz":
+		var p struct {
+			ID     string `json:"id"`
+			Index  int    `json:"index"`
+			Choice int    `json:"choice"`
+		}
+		if json.Unmarshal(params, &p) != nil || p.ID == "" {
+			return nil, errInvalidParams
+		}
+		a, err := h.Store.Annotation(p.ID)
+		if err != nil {
+			return nil, err
+		}
+		if p.Index < 0 || p.Index >= len(a.Quizzes) || p.Choice < 0 || p.Choice >= len(a.Quizzes[p.Index].Choices) {
+			return nil, errInvalidParams
+		}
+		if a.Quizzes[p.Index].Chosen == nil { // the first answer counts
+			a.Quizzes[p.Index].Chosen = &p.Choice
+			err = h.Store.SaveAnnotation(a)
+		}
+		return a, err
 	case "annotations/setStatus":
 		var p statusParams
 		if json.Unmarshal(params, &p) != nil || p.ID == "" || !p.Status.Valid() {

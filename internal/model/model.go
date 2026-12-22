@@ -83,12 +83,18 @@ type DetailInfo struct {
 	ContentHash string    `json:"contentHash"` // block the detail explains; differs from the code's => stale
 }
 
-// Quiz is an optional comprehension check.
+// Quiz is an optional comprehension check on a block, written on demand by
+// the detail model: one multiple-choice question about its behaviour.
 type Quiz struct {
-	Question    string   `json:"question"`
-	Choices     []string `json:"choices,omitempty"`
-	Answer      string   `json:"answer"`
-	Explanation string   `json:"explanation,omitempty"`
+	Question    string    `json:"question"`
+	Choices     []string  `json:"choices"`
+	Answer      int       `json:"answer"` // index of the right choice
+	Explanation string    `json:"explanation"`
+	Lines       [2]int    `json:"lines,omitempty"`  // the lines that hold the answer, relative to the block
+	Chosen      *int      `json:"chosen,omitempty"` // the user's choice, once answered
+	Model       string    `json:"model"`
+	At          time.Time `json:"at"`
+	ContentHash string    `json:"contentHash"` // block the question is about; differs from the code's => stale
 }
 
 // Annotation is an explanation of one changed block. Claude writes only the
@@ -109,8 +115,8 @@ type Annotation struct {
 	Language   string      `json:"language,omitempty"` // language the why was requested in
 	LineByLine []LineNote  `json:"lineByLine"`
 	Detail     *DetailInfo `json:"detail,omitempty"`
-	QA         []QA        `json:"qa,omitempty"` // questions asked in the line-by-line mode
-	Quiz       *Quiz       `json:"quiz"`
+	QA         []QA        `json:"qa,omitempty"`      // questions asked in the line-by-line mode
+	Quizzes    []Quiz      `json:"quizzes,omitempty"` // oldest first
 	Status     Status      `json:"status"`
 	// Feedback is the correction the user asked for, with StatusChanges;
 	// FeedbackSent: the agent has received it.

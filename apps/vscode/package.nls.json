@@ -34,6 +34,7 @@
   "command.previous": "Previous Explanation",
   "command.stepNext": "Next Line-by-Line Step",
   "command.stepPrevious": "Previous Line-by-Line Step",
+  "command.quiz": "Quiz Me on This Change",
   "command.toggleStepMode": "Turn Step Mode On or Off",
   "command.requestChanges": "Ask for a Correction (Step Mode)",
   "command.newTrace": "New Flow",

@@ -1,6 +1,6 @@
 // Sidebar webview: renders the state the extension sends and reports clicks.
 // It holds no logic: everything it shows is computed in logic.ts.
-import type { LinesView, MapNode, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, StepView, TraceView, WebviewMessage } from "../logic";
+import type { LinesView, MapNode, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, StepView, QuizView, TraceView, WebviewMessage } from "../logic";
 
 declare function acquireVsCodeApi(): { postMessage(msg: unknown): void };
 
@@ -168,6 +168,41 @@ function step(v: StepView): HTMLElement {
   return box;
 }
 
+function quiz(v: QuizView): HTMLElement {
+  const s = state!.strings;
+  const head = h(
+    "div",
+    { class: "lines-head" },
+    h("div", { class: "row" }, h("span", { class: "label accent" }, s.quiz), h("a", { class: "link", onclick: () => post({ type: "list" }) }, `\u2190 ${s.backToList}`)),
+    h("div", { class: "symbol big" }, v.symbol),
+    v.caption ? h("div", { class: "caption" }, v.caption) : h("div", { class: "caption" }, s.quizHint),
+  );
+  const body = h("div", { class: "steps" });
+  if (v.loading) {
+    body.append(h("div", { class: "card loading" }, h("div", { class: "caption" }, s.quizLoading), h("div", { class: "sk" }), h("div", { class: "sk short" }), h("div", { class: "sk mid" })));
+  } else if (v.error) {
+    body.append(h("div", { class: "card warn" }, h("div", {}, v.error), h("button", { class: "secondary", onclick: () => post({ type: "quizAnother" }) }, s.retry)));
+  } else if (v.question) {
+    if (v.stale) body.append(h("div", { class: "card warn" }, `\u26a0 ${s.quizStale}`));
+    body.append(h("div", { class: "quiz-question" }, v.question));
+    const done = v.answer !== undefined;
+    v.choices.forEach((c, i) => {
+      const cls = !done ? "" : i === v.answer ? " right" : i === v.chosen ? " wrong" : " dim";
+      body.append(h("button", { class: `choice${cls}`, disabled: done, onclick: () => post({ type: "quizAnswer", choice: i }) }, h("span", { class: "choice-key" }, String.fromCharCode(65 + i)), h("span", {}, c)));
+    });
+    if (done) {
+      body.append(h("div", { class: `quiz-result ${v.chosen === v.answer ? "right" : "wrong"}` }, h("strong", {}, v.chosen === v.answer ? s.quizRight : s.quizWrong), " ", v.explanation ?? ""));
+    }
+  }
+  const foot = h(
+    "div",
+    { class: "lines-foot" },
+    h("button", { class: "secondary", onclick: () => post({ type: "list" }) }, `\u2190 ${s.backToList}`),
+    h("button", { class: "primary", disabled: v.loading || (!!v.question && v.answer === undefined && !v.stale), onclick: () => post({ type: "quizAnother" }) }, s.quizAnother),
+  );
+  return h("div", { class: "lines" }, head, body, foot);
+}
+
 function list(): HTMLElement {
   const out = listBody();
   return state!.step ? h("div", {}, step(state!.step), out) : out;
@@ -302,7 +337,7 @@ function setup(v: SetupView): HTMLElement {
 function render(): void {
   if (!state) return;
   const main =
-    state.mode === "lines" && state.lines ? lines(state.lines) : state.mode === "trace" && state.trace ? traceMode(state.trace) : list();
+    state.mode === "lines" && state.lines ? lines(state.lines) : state.mode === "trace" && state.trace ? traceMode(state.trace) : state.mode === "quiz" && state.quiz ? quiz(state.quiz) : list();
   if (state.mode === "list" && state.setup) {
     root.replaceChildren(h("div", { class: "layout" }, h("div", { class: "main" }, main), setup(state.setup)));
   } else {
@@ -318,6 +353,12 @@ window.addEventListener("message", (e: MessageEvent<{ type: string; state?: Side
   }
 });
 window.addEventListener("keydown", (e) => {
+  if (state?.mode === "quiz" && state.quiz) {
+    const i = "abcd".indexOf(e.key.toLowerCase());
+    if (i >= 0 && i < state.quiz.choices.length && state.quiz.answer === undefined && !state.quiz.loading) post({ type: "quizAnswer", choice: i });
+    if (e.key === "Escape") post({ type: "list" });
+    return;
+  }
   if (state?.mode !== "lines" || !state.lines) return;
   if (e.key === "ArrowDown" || e.key === "ArrowRight") post({ type: "step", index: Math.min(state.lines.index + 1, state.lines.steps.length - 1) });
   if (e.key === "ArrowUp" || e.key === "ArrowLeft") post({ type: "step", index: Math.max(state.lines.index - 1, 0) });

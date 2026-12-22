@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
+import { currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -259,5 +259,27 @@ describe("step mode", () => {
     expect(explanationMarkdown(all[3]!, opts)).not.toContain("vergil.requestChanges");
     expect(explanationMarkdown({ ...all[2]!, feedback: "rename it" }, opts)).toContain("rename it");
     expect(itemState(all[2]!, undefined, true)).toBe("changes");
+  });
+});
+
+describe("quiz", () => {
+  const q = (chosen?: number) => ({ question: "Q?", choices: ["a", "b", "c"], answer: 1, explanation: "Because.", lines: [1, 1] as [number, number], chosen, model: "m", at: "", contentHash: "h" });
+
+  test("shows the open question, else asks for a new one", () => {
+    expect(currentQuiz([q(0), q()], false)?.chosen).toBeUndefined();
+    expect(currentQuiz([q()], true)).toBeUndefined();
+    expect(currentQuiz([q(1)], false)).toBeUndefined();
+    expect(currentQuiz(undefined, false)).toBeUndefined();
+  });
+
+  test("hides the answer until the user picks one", () => {
+    const a = { ...ann("ann_1", "s"), quizzes: [q(1), q()] };
+    const open = quizView(a, { index: 1, loading: false }, false, fmt);
+    expect(open.answer).toBeUndefined();
+    expect(open.explanation).toBeUndefined();
+    expect(open.caption).toBe("Question 2 \u00b7 1 of 1 answered right");
+    const done = quizView({ ...a, quizzes: [q(1), q(2)] }, { index: 1, loading: false }, true, fmt);
+    expect([done.answer, done.chosen, done.explanation, done.stale]).toEqual([1, 2, "Because.", true]);
+    expect(explanationMarkdown(a, { state: "aligned", range: { startLine: 1, endLine: 2 } })).toContain(commandUri("vergil.quiz", "ann_1"));
   });
 });

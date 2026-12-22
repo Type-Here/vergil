@@ -235,3 +235,41 @@ func TestAsk(t *testing.T) {
 		t.Fatal("empty question accepted")
 	}
 }
+
+func TestQuiz(t *testing.T) {
+	st, _ := setup(t)
+	st.SavePrompt(model.Prompt{ID: "p1", SessionID: "s", Text: "Sum only positive numbers"})
+	a, _ := st.Annotation("ann_1")
+	a.PromptID = "p1"
+	st.SaveAnnotation(a)
+	f := &fake{answer: `{"question":"What does add(-1, 2) do?","choices":["Throws","Returns 1"," Returns -1"],"correct":0,"explanation":"The guard rejects negatives.","start":5,"end":5}`}
+	e := &Explainer{Store: st, Provider: f, Language: "Italian", Now: time.Now}
+	rights := map[int]bool{}
+	for range 12 { // the right choice moves around
+		a, err := e.Quiz(context.Background(), "ann_1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := a.Quizzes[len(a.Quizzes)-1]
+		if q.Choices[q.Answer] != "Throws" || len(q.Choices) != 3 || q.Lines != [2]int{2, 2} || q.ContentHash != a.Anchor.ContentHash || q.Chosen != nil {
+			t.Fatalf("%+v", q)
+		}
+		rights[q.Answer] = true
+	}
+	if len(rights) < 2 {
+		t.Error("choices are not shuffled")
+	}
+	for _, want := range []string{"What the developer asked for: Sum only positive numbers", "Why the author wrote it this way: Reject negatives early",
+		"4 | function add(a, b) {", "Already asked (ask about something else):\n- What does add(-1, 2) do?", "(4 to 7)"} {
+		if !strings.Contains(f.got.Prompt, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, f.got.Prompt)
+		}
+	}
+	for _, bad := range []string{`{"question":"Q","choices":["a","a","b"],"correct":0,"explanation":"","start":1,"end":1}`,
+		`{"question":"Q","choices":["a","b","c"],"correct":3,"explanation":"","start":1,"end":1}`, `not json`} {
+		f.answer = bad
+		if _, err := e.Quiz(context.Background(), "ann_1"); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
