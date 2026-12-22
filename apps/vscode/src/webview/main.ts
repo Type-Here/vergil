@@ -1,6 +1,6 @@
 // Sidebar webview: renders the state the extension sends and reports clicks.
 // It holds no logic: everything it shows is computed in logic.ts.
-import type { LinesView, MapNode, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, StepView, QuizView, TraceView, WebviewMessage } from "../logic";
+import type { LinesView, MapNode, OverviewView, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, StepView, QuizView, TraceView, WebviewMessage } from "../logic";
 
 declare function acquireVsCodeApi(): { postMessage(msg: unknown): void };
 
@@ -57,6 +57,17 @@ function item(it: SidebarItem): HTMLElement {
   return row;
 }
 
+function requestLinks(g: SidebarGroup): HTMLElement {
+  const s = state!.strings;
+  return h(
+    "span",
+    { class: "request-links" },
+    h("a", { class: "link small-link", onclick: () => post({ type: "overview", id: g.id }) }, s.overview),
+    " \u00b7 ",
+    h("a", { class: "link small-link", onclick: () => post({ type: "exportRequest", id: g.id }) }, s.exportRequest),
+  );
+}
+
 function group(g: SidebarGroup, current: boolean): HTMLElement {
   const s = state!.strings;
   if (current) {
@@ -66,13 +77,13 @@ function group(g: SidebarGroup, current: boolean): HTMLElement {
       h("div", { class: "label" }, s.currentRequest),
       h("div", { class: "title" }, g.title),
       progressBar(g.approved, g.total),
-      h("div", { class: "caption row" }, h("span", {}, g.caption), h("a", { class: "link small-link", onclick: () => post({ type: "exportRequest", id: g.id }) }, s.exportRequest)),
+      h("div", { class: "caption row" }, h("span", {}, g.caption), requestLinks(g)),
       h("div", { class: "items" }, ...g.items.map(item)),
     );
   }
   const details = h("details", { class: "group" });
   details.append(h("summary", {}, h("span", { class: "title small" }, g.title), h("span", { class: "caption" }, ` \u00b7 ${g.approved}/${g.total}`)));
-  details.append(h("div", { class: "items" }, ...g.items.map(item)), h("a", { class: "link small-link", onclick: () => post({ type: "exportRequest", id: g.id }) }, s.exportRequest));
+  details.append(h("div", { class: "items" }, ...g.items.map(item)), requestLinks(g));
   return details;
 }
 
@@ -199,6 +210,49 @@ function quiz(v: QuizView): HTMLElement {
     { class: "lines-foot" },
     h("button", { class: "secondary", onclick: () => post({ type: "list" }) }, `\u2190 ${s.backToList}`),
     h("button", { class: "primary", disabled: v.loading || (!!v.question && v.answer === undefined && !v.stale), onclick: () => post({ type: "quizAnother" }) }, s.quizAnother),
+  );
+  return h("div", { class: "lines" }, head, body, foot);
+}
+
+function overview(v: OverviewView): HTMLElement {
+  const s = state!.strings;
+  const head = h(
+    "div",
+    { class: "lines-head" },
+    h("div", { class: "row" }, h("span", { class: "label accent" }, v.label), h("a", { class: "link", onclick: () => post({ type: "list" }) }, `\u2190 ${s.backToList}`)),
+    h("div", { class: "symbol big" }, v.title),
+    v.caption ? h("div", { class: "caption" }, v.caption) : undefined,
+  );
+  const body = h("div", { class: "steps" });
+  if (v.loading) {
+    body.append(h("div", { class: "card loading" }, h("div", { class: "caption" }, s.overviewLoading), h("div", { class: "sk" }), h("div", { class: "sk short" }), h("div", { class: "sk mid" })));
+  } else if (v.error) {
+    body.append(h("div", { class: "card warn" }, h("div", {}, v.error), h("button", { class: "secondary", onclick: () => post({ type: "overviewRegenerate" }) }, s.retry)));
+  } else {
+    if (v.summary) body.append(h("div", { class: "overview-summary" }, v.summary));
+    if (v.items.length) body.append(h("div", { class: "label sub" }, s.readingOrder));
+    for (const it of v.items) {
+      body.append(
+        h(
+          "div",
+          { class: "item overview-item", title: it.where, onclick: () => post({ type: "overviewItem", index: it.index }) },
+          h("span", { class: "overview-n" }, String(it.index + 1)),
+          h(
+            "div",
+            { class: "item-text" },
+            h("div", { class: "symbol" }, it.symbol, it.state ? h("span", { class: `dot ${it.state}` }) : undefined),
+            it.role ? h("div", { class: "role" }, it.role) : undefined,
+            h("div", { class: "meta" }, it.where),
+          ),
+        ),
+      );
+    }
+  }
+  const foot = h(
+    "div",
+    { class: "lines-foot" },
+    h("button", { class: "secondary", onclick: () => post({ type: "list" }) }, `\u2190 ${s.backToList}`),
+    h("button", { class: "secondary", disabled: v.loading, onclick: () => post({ type: "overviewRegenerate" }) }, s.regenerate),
   );
   return h("div", { class: "lines" }, head, body, foot);
 }
@@ -337,7 +391,7 @@ function setup(v: SetupView): HTMLElement {
 function render(): void {
   if (!state) return;
   const main =
-    state.mode === "lines" && state.lines ? lines(state.lines) : state.mode === "trace" && state.trace ? traceMode(state.trace) : state.mode === "quiz" && state.quiz ? quiz(state.quiz) : list();
+    state.mode === "lines" && state.lines ? lines(state.lines) : state.mode === "trace" && state.trace ? traceMode(state.trace) : state.mode === "quiz" && state.quiz ? quiz(state.quiz) : state.mode === "overview" && state.overview ? overview(state.overview) : list();
   if (state.mode === "list" && state.setup) {
     root.replaceChildren(h("div", { class: "layout" }, h("div", { class: "main" }, main), setup(state.setup)));
   } else {
@@ -359,6 +413,7 @@ window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") post({ type: "list" });
     return;
   }
+  if (state?.mode === "overview" && e.key === "Escape") return post({ type: "list" });
   if (state?.mode !== "lines" || !state.lines) return;
   if (e.key === "ArrowDown" || e.key === "ArrowRight") post({ type: "step", index: Math.min(state.lines.index + 1, state.lines.steps.length - 1) });
   if (e.key === "ArrowUp" || e.key === "ArrowLeft") post({ type: "step", index: Math.max(state.lines.index - 1, 0) });

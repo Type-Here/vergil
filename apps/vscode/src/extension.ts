@@ -40,10 +40,12 @@ import {
   withCodexApproval,
   withVergilIgnored,
   explanationLevelLabel,
+  overviewView,
+  itemState,
 } from "./logic";
 import { Sidebar } from "./sidebar";
 import type { Sharing } from "./logic";
-import type { Annotation, CodeDetail, DetailCheck, ExplanationLevel, Prompt, Related, Resolved, SetupStatus, Status, Trace, TraceSummary } from "./types";
+import type { Annotation, CodeDetail, DetailCheck, ExplanationLevel, Overview, Prompt, Related, Resolved, SetupStatus, Status, Trace, TraceSummary } from "./types";
 
 const t = vscode.l10n.t;
 const ENABLED_COMMANDS = [
@@ -111,6 +113,10 @@ class Vergil implements vscode.CodeLensProvider {
   private writingFlow = false;
   /** Quiz mode: the annotation and the question shown (index in its quizzes). */
   private quizMode: { id: string; index?: number; loading: boolean; error?: string } | undefined;
+  /** The overview mode: what it explains, and the answer once it arrives. */
+  private overviewMode:
+    | { source: { kind: "request"; id: string } | { kind: "file"; file: string; line: number }; kind: Overview["kind"]; title: string; loading: boolean; error?: string; data?: Overview }
+    | undefined;
   private stepOn = false;
   /** Explanations already on screen or known at startup: step mode opens only new ones. */
   private seen: Set<string> | undefined;
@@ -233,6 +239,72 @@ class Vergil implements vscode.CodeLensProvider {
   }
 
   /** Opens the explanations of a request as a Markdown document, and copies them. */
+  /** Explains the changes of a request together, in the overview mode. */
+  async requestOverview(id?: string): Promise<void> {
+    let s = this.sessions.find((x) => x.id === id);
+    if (!s) {
+      const pick = await vscode.window.showQuickPick(
+        this.sessions.map((x) => ({ label: x.title || x.startedAt, description: t("{0} changes", x.annotations.length), id: x.id })),
+        { title: t("Overview of the request") },
+      );
+      s = pick && this.sessions.find((x) => x.id === pick.id);
+    }
+    if (!s) return;
+    this.overviewMode = { source: { kind: "request", id: s.id }, kind: "request", title: s.title || t("Changes of {0}", s.startedAt ? new Date(s.startedAt).toLocaleString() : ""), loading: true };
+    return this.loadOverview(false);
+  }
+
+  /** Explains the class or type at the cursor, or the whole file (line 0). */
+  async fileOverview(uri?: vscode.Uri, atCursor = true): Promise<void> {
+    const editor = vscode.window.activeTextEditor;
+    const target = uri ?? editor?.document.uri;
+    const file = target && this.relPath(target);
+    if (!target || !file) {
+      void vscode.window.showInformationMessage(t("Vergil: open a file of this project first."));
+      return;
+    }
+    const line = atCursor && editor && editor.document.uri.toString() === target.toString() ? editor.selection.active.line + 1 : 0;
+    this.overviewMode = { source: { kind: "file", file, line }, kind: "file", title: file, loading: true };
+    return this.loadOverview(false);
+  }
+
+  private async loadOverview(regenerate: boolean): Promise<void> {
+    const m = this.overviewMode;
+    if (!m) return;
+    this.lines = undefined;
+    this.quizMode = undefined;
+    this.closeFlow();
+    m.loading = true;
+    m.error = undefined;
+    this.sidebar.show();
+    this.updateViews();
+    const src = m.source;
+    try {
+      let data: Overview;
+      if (src.kind === "request") {
+        const s = this.sessions.find((x) => x.id === src.id);
+        if (!s) throw new Error(t("this request has no explanations"));
+        data = await this.backend.requestOverview(s.annotations.map((a) => a.id), regenerate);
+      } else {
+        const doc = await vscode.workspace.openTextDocument(this.absUri(src.file));
+        data = await this.backend.fileOverview(src.file, doc.getText(), src.line, regenerate);
+      }
+      if (this.overviewMode === m) Object.assign(m, { loading: false, data, kind: data.kind });
+    } catch (err) {
+      this.log.appendLine(`overview: ${message(err)}`);
+      if (this.overviewMode === m) Object.assign(m, { loading: false, error: message(err) });
+    }
+    this.updateViews();
+  }
+
+  /** Opens an item of the overview: its explanation if it has one, else the code. */
+  private async openOverviewItem(index: number): Promise<void> {
+    const it = this.overviewMode?.data?.items[index];
+    if (!it) return;
+    if (it.annotationId && this.annotations.has(it.annotationId)) return this.reveal(it.annotationId);
+    if (it.line > 0) return this.goToSymbol(it.symbol, it.file, it.line);
+  }
+
   async exportRequest(id?: string): Promise<void> {
     let s = this.sessions.find((x) => x.id === id);
     if (!s) {
@@ -488,6 +560,14 @@ class Vergil implements vscode.CodeLensProvider {
       state.trace = traceView(this.flow.trace, this.flow.current, this.flow.history, t);
       return state;
     }
+    if (this.overviewMode) {
+      state.mode = "overview";
+      state.overview = overviewView(this.overviewMode, (id) => {
+        const a = this.annotations.get(id);
+        return a && itemState(a, this.resolvedOf(a), false);
+      }, t);
+      return state;
+    }
     if (this.quizMode) {
       const a = this.annotations.get(this.quizMode.id);
       if (a) {
@@ -631,6 +711,7 @@ class Vergil implements vscode.CodeLensProvider {
       case "list":
         this.lines = undefined;
         this.quizMode = undefined;
+        this.overviewMode = undefined;
         this.closeFlow();
         this.updateViews();
         return;
@@ -658,6 +739,12 @@ class Vergil implements vscode.CodeLensProvider {
         return this.openQuiz(this.quizMode?.id ?? "", true);
       case "exportRequest":
         return this.exportRequest(m.id);
+      case "overview":
+        return this.requestOverview(m.id);
+      case "overviewItem":
+        return this.openOverviewItem(m.index);
+      case "overviewRegenerate":
+        return this.loadOverview(true);
       case "setQuiz":
         await vscode.workspace.getConfiguration("vergil").update("quiz", m.on, vscode.ConfigurationTarget.Global);
         return this.rerender();
@@ -720,6 +807,7 @@ class Vergil implements vscode.CodeLensProvider {
     const need = regenerate || !a.lineByLine?.length;
     this.closeFlow();
     this.quizMode = undefined;
+    this.overviewMode = undefined;
     this.lines = { id, index: 0, loading: need };
     this.sidebar.show();
     this.updateViews();
@@ -746,6 +834,7 @@ class Vergil implements vscode.CodeLensProvider {
     const id = codeId(file, line);
     this.closeFlow();
     this.quizMode = undefined;
+    this.overviewMode = undefined;
     this.lines = { id, index: 0, loading: true };
     this.sidebar.show();
     this.updateViews();
@@ -779,6 +868,7 @@ class Vergil implements vscode.CodeLensProvider {
     if (!a || a.kind === "removed") return;
     await this.reveal(id, true);
     this.lines = undefined;
+    this.overviewMode = undefined;
     this.closeFlow();
     const open = another ? undefined : currentQuiz(a.quizzes, !!this.resolvedOf(a)?.quizStale);
     if (open) {
@@ -863,7 +953,8 @@ class Vergil implements vscode.CodeLensProvider {
     try {
       const trace = await this.backend.trace(id);
       this.lines = undefined;
-    this.quizMode = undefined;
+      this.quizMode = undefined;
+      this.overviewMode = undefined;
       this.flow = { trace, current: trace.entry, history: [trace.entry] };
       this.sidebar.show();
       await this.showFlowStep();
@@ -1415,6 +1506,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("vergil.exportRequest", () => vergil.exportRequest()),
     vscode.commands.registerCommand("vergil.quiz", (arg?: unknown) => vergil.quiz(arg)),
     vscode.commands.registerCommand("vergil.explanations", () => vergil.chooseExplanations()),
+    vscode.commands.registerCommand("vergil.overview", () => vergil.fileOverview(undefined, true)),
+    vscode.commands.registerCommand("vergil.overviewFile", (uri?: vscode.Uri) => vergil.fileOverview(uri instanceof vscode.Uri ? uri : undefined, false)),
+    vscode.commands.registerCommand("vergil.overviewRequest", () => vergil.requestOverview()),
     vscode.commands.registerCommand("vergil.requestChanges", (arg?: unknown) => vergil.requestChanges(arg)),
     vscode.commands.registerCommand("vergil.toggleStepMode", () => vergil.toggleStepMode()),
     vscode.commands.registerCommand("vergil.newTrace", () => vergil.newFlow()),

@@ -645,3 +645,39 @@ button.choice.dim {
 .quiz-result.wrong {
   border-left-color: var(--warning);
 }
+
+/* overview */
+.overview-summary {
+  margin: 4px 8px 14px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.overview-item {
+  align-items: flex-start;
+}
+.overview-n {
+  flex: none;
+  width: 18px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--muted);
+  text-align: right;
+}
+.overview-item .symbol {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.overview-item .dot {
+  width: 9px;
+  height: 9px;
+}
+.overview-item .role {
+  font-size: 12px;
+  line-height: 18px;
+  white-space: normal;
+}
+.request-links {
+  white-space: nowrap;
+}

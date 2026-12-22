@@ -1,7 +1,7 @@
 // UI-independent logic, unit-tested with `bun test`. Every user-visible
 // string goes through a `T` function: vscode.l10n.t in the extension, `fmt`
 // (English, no translation) in tests.
-import type { Annotation, AnchorState, Quiz, DetailCheck, Kind, Prompt, QA, Related, Trace, TraceNext, TraceSummary, Resolved, SetupSetting, SetupStatus } from "./types";
+import type { Annotation, AnchorState, Quiz, DetailCheck, Kind, Overview, Prompt, QA, Related, Trace, TraceNext, TraceSummary, Resolved, SetupSetting, SetupStatus } from "./types";
 
 /** Translates a message and fills {0}, {1}... placeholders. */
 export type T = (message: string, ...args: Array<string | number | boolean>) => string;
@@ -252,6 +252,9 @@ export type WebviewMessage =
   | { type: "importTour" }
   | { type: "newTrace" }
   | { type: "exportRequest"; id: string }
+  | { type: "overview"; id: string }
+  | { type: "overviewItem"; index: number }
+  | { type: "overviewRegenerate" }
   | { type: "setQuiz"; on: boolean }
   | { type: "sharing"; shared: boolean }
   | { type: "quiz"; id: string }
@@ -380,12 +383,48 @@ export function quizView(
   };
 }
 
+export interface OverviewView {
+  label: string; // "Overview of the request", "Overview of the file"...
+  title: string;
+  loading: boolean;
+  error?: string;
+  summary?: string;
+  items: { index: number; symbol: string; where: string; role?: string; state?: ItemState }[];
+  caption?: string; // model, cached
+}
+
+/** The overview mode of the sidebar. */
+export function overviewView(
+  m: { kind: Overview["kind"]; title: string; loading: boolean; error?: string; data?: Overview },
+  stateOf: (annotationId: string) => ItemState | undefined,
+  t: T,
+): OverviewView {
+  const label = { request: t("Overview of the request"), file: t("Overview of the file"), class: t("Overview of the type") }[m.kind];
+  const d = m.data;
+  return {
+    label,
+    title: d?.title || m.title,
+    loading: m.loading,
+    error: m.error,
+    summary: d?.summary,
+    items: (d?.items ?? []).map((it, index) => ({
+      index,
+      symbol: it.symbol,
+      where: it.line > 0 ? `${it.file.split("/").pop()}:${it.line}` : `${it.file.split("/").pop()} \u00b7 ${t("Removed")}`,
+      role: it.role || undefined,
+      state: it.annotationId ? stateOf(it.annotationId) : undefined,
+    })),
+    caption: d ? (d.cached ? t("{0} \u00b7 saved", d.model) : d.model) : undefined,
+  };
+}
+
 export interface SidebarState {
   step?: StepView;
+  overview?: OverviewView;
   setup?: SetupView;
   traces?: TraceItem[];
   trace?: TraceView;
-  mode: "list" | "lines" | "trace" | "quiz";
+  mode: "list" | "lines" | "trace" | "quiz" | "overview";
   quiz?: QuizView;
   current?: SidebarGroup;
   earlier: SidebarGroup[];
@@ -467,6 +506,9 @@ export function sidebarStrings(t: T): Record<string, string> {
     flow: t("Flow"),
     exportTour: t("Export to CodeTour"),
     exportRequest: t("Export to Markdown"),
+    overview: t("Overview"),
+    overviewLoading: t("Reading the code to explain how it fits together..."),
+    readingOrder: t("Reading order"),
     importTour: t("Import from CodeTour"),
     newFlow: t("New flow"),
     quiz: t("Quiz me"),

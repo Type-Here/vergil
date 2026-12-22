@@ -93,11 +93,12 @@ make vscode           # builds the extension
 More ways to read the code:
 - **Go to:** each explanation links the symbols its block calls and the places that call it, computed by the backend from a tree-sitter index of the project.
 - **Explain This Function** (editor context menu, or the sparkle next to a linked symbol): a line-by-line walkthrough of any function, also unchanged ones, cached by content.
+- **Overview:** the big picture between one block and a whole flow. *Overview* next to each request in the sidebar explains its changes together: what they do as a whole, then each changed function in reading order with its part in the whole. *Overview of the Type or File at the Cursor* (editor context menu) and *Overview of This File* (explorer) do the same for any code. Written by the detail model from the code, the saved "why"s and the calls between the parts found by the parser; cached by content.
 - **Export to Markdown:** next to each request in the sidebar. Opens the explanations as a Markdown document, grouped by file, and copies it: ready for a pull request description.
 - **Quiz me:** a multiple-choice question about what a changed block does, written by the detail model when you ask for it. Answer it in the sidebar to see whether you were right, why, and the lines that show it; *Another question* asks about something else. It is optional: approval never depends on it.
 - **Question about this line:** in the line-by-line mode, ask about the current step; the answer is kept with the explanation.
 - **Setup** (bottom of the Vergil sidebar): which agents are connected, the effective language, explanation level and detail model with where they are set, and a test of the detail model.
-- **Keyboard:** `Ctrl+Alt+V` (`Cmd+Alt+V` on macOS), then `N`/`P` next/previous explanation, `A` approve, `L` line by line, `E` explain the function at the cursor, `Down`/`Up` next/previous step.
+- **Keyboard:** `Ctrl+Alt+V` (`Cmd+Alt+V` on macOS), then `N`/`P` next/previous explanation, `A` approve, `L` line by line, `E` explain the function at the cursor, `O` overview of the type or file at the cursor, `Down`/`Up` next/previous step.
 
 ## Configuration
 

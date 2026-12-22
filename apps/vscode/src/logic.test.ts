@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { requestMarkdown, vergilSharing, withVergilSharing, currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
+import { overviewView, requestMarkdown, vergilSharing, withVergilSharing, currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -322,5 +322,27 @@ describe("export and sharing", () => {
     expect(shared).not.toContain("prompts");
     expect(withVergilSharing(shared, false)).toBe("node_modules/\n\n# Vergil explanations (local; remove to share them with your team)\n.vergil/\n");
     expect(withVergilSharing(undefined, true)).toStartWith("# Vergil:");
+  });
+});
+
+describe("overview", () => {
+  test("lists the parts in reading order, with the state of explained ones", () => {
+    const data = {
+      kind: "request" as const, title: "Add a fee", summary: "Adds a fee.", model: "claude:haiku", cached: true,
+      items: [
+        { symbol: "Service.total", file: "src/service.ts", line: 4, role: "Adds it.", annotationId: "ann_2" },
+        { symbol: "old", file: "src/a.ts", line: 0, role: "", annotationId: "ann_9", kind: "removed" as const },
+        { symbol: "helper", file: "src/a.ts", line: 9, role: "Helps." },
+      ],
+    };
+    const v = overviewView({ kind: "request", title: "fallback", loading: false, data }, (id) => (id === "ann_2" ? "approved" : undefined), fmt);
+    expect(v.label).toBe("Overview of the request");
+    expect(v.title).toBe("Add a fee");
+    expect(v.caption).toBe("claude:haiku \u00b7 saved");
+    expect(v.items.map((i) => i.where)).toEqual(["service.ts:4", "a.ts \u00b7 Removed", "a.ts:9"]);
+    expect(v.items[0]).toMatchObject({ index: 0, role: "Adds it.", state: "approved" });
+    expect(v.items[1]!.role).toBeUndefined();
+    const loading = overviewView({ kind: "class", title: "src/a.ts", loading: true }, () => undefined, fmt);
+    expect(loading).toMatchObject({ label: "Overview of the type", title: "src/a.ts", loading: true, items: [] });
   });
 });

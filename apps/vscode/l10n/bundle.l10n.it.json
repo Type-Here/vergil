@@ -198,5 +198,14 @@
   "Vergil: which changes should the agent explain?": "Vergil: quali modifiche deve spiegare l'agente?",
   "Vergil: could not change the explanation level ({0})": "Vergil: impossibile cambiare il livello delle spiegazioni ({0})",
   "Vergil: the explanation level is also set in the environment, which takes precedence.": "Vergil: il livello delle spiegazioni \u00e8 impostato anche nell'ambiente, che ha la precedenza.",
-  "Vergil: change to review": "Vergil: modifica da rivedere"
+  "Vergil: change to review": "Vergil: modifica da rivedere",
+  "Overview of the request": "Panoramica della richiesta",
+  "Overview of the file": "Panoramica del file",
+  "Overview of the type": "Panoramica del tipo",
+  "{0} \u00b7 saved": "{0} \u00b7 salvata",
+  "Overview": "Panoramica",
+  "Reading the code to explain how it fits together...": "Leggo il codice per spiegare come si tengono insieme le parti...",
+  "Reading order": "Ordine di lettura",
+  "Vergil: open a file of this project first.": "Vergil: apri prima un file di questo progetto.",
+  "this request has no explanations": "questa richiesta non ha spiegazioni"
 }

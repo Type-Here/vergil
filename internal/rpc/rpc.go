@@ -83,7 +83,7 @@ func (h *Handler) projectIndex() *index.Index {
 }
 
 // slow methods run in their own goroutine so they do not hold up the others.
-var slow = map[string]bool{"annotations/detail": true, "annotations/quiz": true, "setup/testDetail": true, "annotations/related": true, "symbols/explain": true, "lines/ask": true}
+var slow = map[string]bool{"annotations/detail": true, "annotations/quiz": true, "setup/testDetail": true, "annotations/related": true, "symbols/explain": true, "lines/ask": true, "overview/request": true, "overview/file": true}
 
 // DetailCheck is the answer of setup/testDetail.
 type DetailCheck struct {
@@ -396,6 +396,38 @@ func (h *Handler) call(method string, params json.RawMessage) (any, error) {
 			return nil, errInvalidParams
 		}
 		return h.explainSymbol(p)
+	case "overview/request":
+		var p struct {
+			IDs        []string `json:"ids"`
+			Regenerate bool     `json:"regenerate"`
+		}
+		if json.Unmarshal(params, &p) != nil || len(p.IDs) == 0 {
+			return nil, errInvalidParams
+		}
+		e, err := h.explainer()
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), detailTimeout)
+		defer cancel()
+		return e.RequestOverview(ctx, p.IDs, p.Regenerate)
+	case "overview/file":
+		var p struct {
+			File       string `json:"file"`
+			Text       string `json:"text"`
+			Line       int    `json:"line"` // 0: the whole file; else the class around it, if any
+			Regenerate bool   `json:"regenerate"`
+		}
+		if json.Unmarshal(params, &p) != nil || p.File == "" || p.Line < 0 {
+			return nil, errInvalidParams
+		}
+		e, err := h.explainer()
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), detailTimeout)
+		defer cancel()
+		return e.FileOverview(ctx, h.Store.Rel(p.File), anchor.Lines(p.Text), p.Line, p.Regenerate)
 	case "lines/ask":
 		var p askParams
 		if json.Unmarshal(params, &p) != nil || p.File == "" || p.Question == "" {

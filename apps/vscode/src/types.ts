@@ -155,6 +155,28 @@ export interface CodeDetail {
   qa?: QA[];
 }
 
+/** overview/request and overview/file: several blocks explained together. */
+export interface OverviewItem {
+  symbol: string;
+  file: string;
+  /** Current first line; 0 for removed code. */
+  line: number;
+  role: string;
+  annotationId?: string;
+  kind?: Kind;
+}
+
+export interface Overview {
+  kind: "request" | "file" | "class";
+  title: string;
+  file?: string;
+  summary: string;
+  /** In reading order. */
+  items: OverviewItem[];
+  model: string;
+  cached: boolean;
+}
+
 /** traces/list */
 export interface TraceSummary {
   /** traces/import: the tour was already among the saved flows. */

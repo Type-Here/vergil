@@ -261,3 +261,37 @@ func TestExplanationsSet(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+type overviewProvider struct{}
+
+func (overviewProvider) Name() string { return "fake:o" }
+func (overviewProvider) Generate(context.Context, detail.Request) (json.RawMessage, error) {
+	return json.RawMessage(`{"summary":"Big picture.","order":[{"part":1,"role":"Starts it."}]}`), nil
+}
+
+func TestOverviewMethods(t *testing.T) {
+	root := t.TempDir()
+	testenv.Home(t)
+	text := "function f() {\n  g();\n}\nfunction g() {}\n"
+	os.WriteFile(filepath.Join(root, "a.ts"), []byte(text), 0o644)
+	st, _ := store.New(root)
+	a := model.Annotation{ID: "ann_1", Kind: model.KindAdded, Anchor: model.Anchor{File: "a.ts", Symbol: "f", Range: model.Range{StartLine: 1, EndLine: 3}}}
+	anchor.Fill(&a.Anchor, text)
+	st.SaveAnnotation(a)
+	h := &Handler{Store: st, NewProvider: func(config.Detail) (detail.Provider, error) { return overviewProvider{}, nil }}
+	call := func(method string, params any) string {
+		req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+		var out bytes.Buffer
+		h.Serve(bytes.NewReader(append(req, '\n')), &out)
+		return out.String()
+	}
+	if got := call("overview/request", map[string]any{"ids": []string{"ann_1"}}); !strings.Contains(got, `"summary":"Big picture."`) || !strings.Contains(got, `"annotationId":"ann_1"`) {
+		t.Fatal(got)
+	}
+	if got := call("overview/file", map[string]any{"file": "a.ts", "text": text}); !strings.Contains(got, `"kind":"file"`) || !strings.Contains(got, `"role":"Starts it."`) {
+		t.Fatal(got)
+	}
+	if got := call("overview/request", map[string]any{"ids": []string{}}); !strings.Contains(got, "invalid params") {
+		t.Fatal(got)
+	}
+}

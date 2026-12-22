@@ -1,6 +1,7 @@
 package anchor
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/Type-Here/vergil/internal/model"
@@ -99,5 +100,19 @@ func TestFindDeclUsesParserWhenAvailable(t *testing.T) {
 	// Fragments with syntax errors fall back to the heuristics.
 	if d, ok := FindDecl("a.ts", Lines("function f(a) {\n  return a;\n"), "f", nil); !ok || d.Range.StartLine != 1 {
 		t.Fatalf("fragment: %+v %v", d, ok)
+	}
+}
+
+func TestOutline(t *testing.T) {
+	src := "export class Order {\n  total(): number {\n    return 1;\n  }\n}\n\nexport function make(): Order {\n  return new Order();\n}\n"
+	for _, path := range []string{"a.ts", "a.unknownlang"} {
+		var got []string
+		for _, d := range Outline(path, Lines(src)) {
+			got = append(got, fmt.Sprintf("%s/%s/%d/%d-%d", d.Full(), d.Parent, d.Depth, d.Range.StartLine, d.Range.EndLine))
+		}
+		want := "[Order//0/1-5 Order.total/Order/1/2-4 make//0/7-9]"
+		if fmt.Sprint(got) != want {
+			t.Errorf("%s: got %v want %s", path, got, want)
+		}
 	}
 }

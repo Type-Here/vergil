@@ -2,7 +2,7 @@
 import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
-import type { Annotation, CodeDetail, DetailCheck, ExplanationLevel, Prompt, QA, Range, Trace, TraceSummary, Related, Resolved, SetupStatus, Status } from "./types";
+import type { Annotation, CodeDetail, DetailCheck, ExplanationLevel, Overview, Prompt, QA, Range, Trace, TraceSummary, Related, Resolved, SetupStatus, Status } from "./types";
 
 interface Pending {
   resolve: (v: unknown) => void;
@@ -190,6 +190,16 @@ export class Backend {
   }
 
   /** Step mode: the agent stops at each change until the user answers. */
+  /** Slow: asks the detail model, unless the answer is cached. */
+  requestOverview(ids: string[], regenerate = false): Promise<Overview> {
+    return this.request("overview/request", { ids, regenerate });
+  }
+
+  /** The class or type around line (1-based), or the whole file with line 0. Slow. */
+  fileOverview(file: string, text: string, line: number, regenerate = false): Promise<Overview> {
+    return this.request("overview/file", { file, text, line, regenerate });
+  }
+
   setExplanations(level: ExplanationLevel): Promise<{ level: string }> {
     return this.request("explanations/set", { level });
   }
