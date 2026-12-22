@@ -524,3 +524,59 @@ button.small {
   grid-row: 1;
   text-align: center;
 }
+
+/* step mode */
+.step-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.step-mode.waiting {
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 8px 10px 10px;
+}
+.step-mode .row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.step-what {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.step-what .symbol {
+  color: var(--accent);
+  white-space: normal;
+}
+button.switch {
+  flex: none;
+  width: 30px;
+  min-height: 0;
+  height: 16px;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: transparent;
+  cursor: pointer;
+}
+button.switch span {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+button.switch.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+button.switch.on span {
+  margin-left: auto;
+  background: #1f1e1d;
+}
+.dot.changes {
+  border-color: var(--warning);
+  background: var(--warning);
+}

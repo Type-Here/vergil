@@ -21,14 +21,14 @@ func TestRoundTripAndStatus(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].Summary != "x" {
 		t.Fatalf("got %v %v", got, err)
 	}
-	if _, err := s.SetStatus(a.ID, model.StatusApproved); err != nil {
+	if _, err := s.SetStatus(a.ID, model.StatusApproved, ""); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := s.Annotation(a.ID)
 	if b.Status != model.StatusApproved {
 		t.Fatalf("status %s", b.Status)
 	}
-	if _, err := s.SetStatus(a.ID, "nope"); err == nil {
+	if _, err := s.SetStatus(a.ID, "nope", ""); err == nil {
 		t.Fatal("expected invalid status error")
 	}
 	if _, err := s.Annotation("../x"); err == nil {

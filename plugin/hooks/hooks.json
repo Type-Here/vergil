@@ -9,6 +9,16 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vergil\" hook post-tool-use"
           }
         ]
+      },
+      {
+        "matcher": "mcp__.*vergil__annotate",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vergil\" hook post-tool-use",
+            "timeout": 86400
+          }
+        ]
       }
     ],
     "Stop": [
@@ -16,7 +26,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vergil\" hook stop"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vergil\" hook stop",
+            "timeout": 86400
           }
         ]
       }
@@ -33,11 +44,12 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Edit|Write|apply_patch|Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vergil\" hook pre-tool-use"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vergil\" hook pre-tool-use",
+            "timeout": 86400
           }
         ]
       }

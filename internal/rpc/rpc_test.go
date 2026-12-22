@@ -198,3 +198,31 @@ func TestTraceMethods(t *testing.T) {
 		t.Fatalf("after delete: %+v", ts)
 	}
 }
+
+func TestStepMethods(t *testing.T) {
+	st, _ := store.New(t.TempDir())
+	st.SaveAnnotation(model.Annotation{ID: "ann_1", Status: model.StatusPending})
+	call := func(method, params string) string {
+		var out bytes.Buffer
+		(&Handler{Store: st}).Serve(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":`+params+"}\n"), &out)
+		return out.String()
+	}
+	if got := call("step/get", "{}"); !strings.Contains(got, `"enabled":false`) {
+		t.Fatal(got)
+	}
+	call("step/set", `{"enabled":true}`)
+	if got := call("step/get", "{}"); !strings.Contains(got, `"enabled":true`) {
+		t.Fatal(got)
+	}
+	if got := call("annotations/setStatus", `{"id":"ann_1","status":"changes","feedback":" "}`); !strings.Contains(got, "invalid params") {
+		t.Fatalf("a correction needs a text: %s", got)
+	}
+	call("annotations/setStatus", `{"id":"ann_1","status":"changes","feedback":"rename it"}`)
+	if a, _ := st.Annotation("ann_1"); a.Status != model.StatusChanges || a.Feedback != "rename it" {
+		t.Fatalf("%+v", a)
+	}
+	call("annotations/setStatus", `{"id":"ann_1","status":"approved"}`)
+	if a, _ := st.Annotation("ann_1"); a.Feedback != "" {
+		t.Fatalf("approval must clear the feedback: %+v", a)
+	}
+}

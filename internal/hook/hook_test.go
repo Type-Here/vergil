@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,7 +101,7 @@ func TestUserPromptSubmit(t *testing.T) {
 	long := strings.Repeat("x", 600)
 	for _, text := range []string{"  Add coupons  ", "", long} {
 		in, _ := json.Marshal(map[string]any{"session_id": "s1", "prompt_id": "p" + fmt.Sprint(len(text)), "prompt": text})
-		if err := UserPromptSubmit(bytes.NewReader(in)); err != nil {
+		if err := UserPromptSubmit(bytes.NewReader(in), io.Discard); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -125,7 +126,7 @@ func TestApplyPatchFromCodex(t *testing.T) {
 		"tool_input":    map[string]any{"command": patchText},
 		"tool_response": "Exit code: 0\nWall time: 0.1 seconds\nOutput:\nSuccess. Updated the following files:\nA b.js\nM a.js\n",
 	})
-	if err := PostToolUse(bytes.NewReader(in)); err != nil {
+	if err := PostToolUse(bytes.NewReader(in), io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	s, _ := store.New(root)
@@ -146,7 +147,7 @@ func TestApplyPatchFromCodex(t *testing.T) {
 	// A failed patch records nothing.
 	in, _ = json.Marshal(map[string]any{"session_id": "s1", "cwd": root, "tool_name": "apply_patch",
 		"tool_input": map[string]any{"command": patchText}, "tool_response": "Exit code: 1\nOutput:\nerror"})
-	PostToolUse(bytes.NewReader(in))
+	PostToolUse(bytes.NewReader(in), io.Discard)
 	if edits, _ := s.Edits(); len(edits) != 2 {
 		t.Fatal("failed patch recorded")
 	}

@@ -115,6 +115,8 @@ export function explanationMarkdown(
     detailStale?: boolean;
     /** Computed by the backend; replaces the stored ones. */
     related?: Related[];
+    /** Step mode: the agent may be waiting for an answer about this change. */
+    step?: boolean;
     t?: T;
   },
 ): string {
@@ -133,6 +135,7 @@ export function explanationMarkdown(
     }
   }
   if (a.why) parts.push(`${label(t("Why"))} &nbsp; ${escapeMd(a.why)}`);
+  if (a.status === "changes" && a.feedback) parts.push(`${label(t("Correction requested"))} &nbsp; ${escapeMd(a.feedback)}`);
   const related = opts.related ?? a.related;
   if (related?.length) {
     const relation = (r: string) => ({ calls: t("calls"), "called-by": t("called by"), uses: t("uses") })[r] ?? r;
@@ -148,7 +151,12 @@ export function explanationMarkdown(
   const approve =
     a.status === "approved"
       ? [`$(pass-filled) ${t("Approved")}`, `[${t("Undo")}](${commandUri("vergil.unapprove", a.id)})`]
-      : [`[$(circle-large-outline) ${t("I have read it, approve")}](${commandUri("vergil.approve", a.id)})`];
+      : opts.step
+        ? [
+            `[$(pass) ${t("Approve and continue")}](${commandUri("vergil.approve", a.id)})`,
+            `[$(comment) ${t("Ask for a correction")}](${commandUri("vergil.requestChanges", a.id)})`,
+          ]
+        : [`[$(circle-large-outline) ${t("I have read it, approve")}](${commandUri("vergil.approve", a.id)})`];
   const next = `[${t("Next")} $(arrow-right)](${commandUri("vergil.next", a.id)})`;
   parts.push("---", [...lines, ...approve, next].join(" &nbsp;\u00b7&nbsp; "));
   return parts.join("\n\n");
@@ -175,7 +183,7 @@ export function settingsEnv(get: (key: string) => string | undefined): Record<st
 // The sidebar webview renders this state; it holds no logic of its own.
 
 /** Explanation states of the mockup. */
-export type ItemState = "approved" | "toRead" | "waiting" | "stale";
+export type ItemState = "approved" | "toRead" | "waiting" | "stale" | "changes";
 
 export interface SidebarItem {
   id: string;
@@ -234,6 +242,8 @@ export type WebviewMessage =
   | { type: "exportTrace" }
   | { type: "importTour" }
   | { type: "newTrace" }
+  | { type: "stepMode"; on: boolean }
+  | { type: "requestChanges"; id: string }
   | { type: "allowCodex" }
   | { type: "testDetail" }
   | { type: "openSettings" }
@@ -282,7 +292,26 @@ export interface TraceView {
   canBack: boolean;
 }
 
+/** Step mode: the switch, and the change the agent is waiting on. */
+export interface StepView {
+  on: boolean;
+  waiting?: { id: string; symbol: string };
+}
+
+/** The changes of the current request that still need an answer, oldest first. */
+export function awaiting(sessions: Session[]): Annotation[] {
+  return (sessions[0]?.annotations ?? []).filter((a) => a.status === "pending" || a.status === "read");
+}
+
+export function stepView(on: boolean, sessions: Session[], currentId: string | undefined, t: T): StepView {
+  if (!on) return { on };
+  const open = awaiting(sessions);
+  const a = open.find((x) => x.id === currentId) ?? open[0];
+  return { on, waiting: a && { id: a.id, symbol: a.anchor.symbol || a.anchor.file.split("/").pop() || t("(top level)") } };
+}
+
 export interface SidebarState {
+  step?: StepView;
   setup?: SetupView;
   traces?: TraceItem[];
   trace?: TraceView;
@@ -294,6 +323,7 @@ export interface SidebarState {
 }
 
 export function itemState(a: Annotation, r: Resolved | undefined, current: boolean): ItemState {
+  if (a.status === "changes") return "changes";
   if (r && r.state !== "aligned") return "stale";
   if (a.status === "approved") return "approved";
   return current || a.status === "read" ? "toRead" : "waiting";
@@ -310,6 +340,7 @@ export function sidebarGroups(
     toRead: t("to read"),
     waiting: t("waiting"),
     stale: t("not aligned"),
+    changes: t("correction requested"),
   };
   return sessions.map((s) => {
     const p = progress(s);
@@ -366,6 +397,12 @@ export function sidebarStrings(t: T): Record<string, string> {
     exportTour: t("Export to CodeTour"),
     importTour: t("Import from CodeTour"),
     newFlow: t("New flow"),
+    stepMode: t("Step mode"),
+    stepOff: t("Turn it on to have the agent stop after each change until you approve it."),
+    stepOn: t("The agent stops after each change until you approve it."),
+    stepWaiting: t("Waiting for your answer:"),
+    approveGo: t("Approve and continue"),
+    requestChanges: t("Ask for a correction"),
     delete: t("Delete"),
     flowHint: t('Ask your agent: /vergil:trace "checkout of an order"'),
     notVerified: t("not verified"),

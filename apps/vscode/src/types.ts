@@ -15,7 +15,7 @@ export interface Anchor {
 }
 
 export type Kind = "added" | "modified" | "removed";
-export type Status = "pending" | "read" | "approved";
+export type Status = "pending" | "read" | "approved" | "changes";
 export type AnchorState = "aligned" | "changed" | "lost";
 
 export interface Related {
@@ -64,6 +64,8 @@ export interface Annotation {
   detail?: DetailInfo;
   qa?: QA[];
   status: Status;
+  /** The correction the user asked for, with status "changes". */
+  feedback?: string;
 }
 
 export interface Resolved {

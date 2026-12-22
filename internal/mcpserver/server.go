@@ -71,6 +71,9 @@ func (c *call) newAnnotation(rel, symbol, why string, kind model.Kind, r model.R
 	if kind != model.KindRemoved {
 		anchor.Fill(&a.Anchor, strings.Join(f.Lines, "\n"))
 	}
+	if symbol != "" && kind != model.KindRemoved {
+		r = anchor.WithLead(f.Lines, r) // an edit of its doc comment counts
+	}
 	for _, ch := range f.Changes {
 		if overlapsAny(ch.Touched, r) {
 			a.EditIDs = append(a.EditIDs, ch.Edit.ID)
@@ -109,7 +112,7 @@ func (c *call) named(rel string, f *changes.File, b BlockInput) (resolved, error
 		if len(res.ann.EditIDs) == 0 {
 			res.note = fmt.Sprintf("%s in %s has no recorded change in this turn; saved anyway, check the symbol name", b.Symbol, rel)
 		}
-		c.taken[rel] = append(c.taken[rel], d.Range)
+		c.taken[rel] = append(c.taken[rel], anchor.WithLead(f.Lines, d.Range))
 		return res, nil
 	}
 	for i := len(f.Changes) - 1; i >= 0; i-- {
@@ -215,6 +218,10 @@ func reuse(a *model.Annotation, existing []model.Annotation) {
 		if a.Anchor.Symbol == "" && !e.Anchor.Range.Overlaps(a.Anchor.Range) {
 			continue
 		}
+		if e.Status == model.StatusChanges { // the correction the user asked for
+			a.ID = e.ID
+			return
+		}
 		for _, id := range e.EditIDs {
 			if containsStr(a.EditIDs, id) {
 				a.ID = e.ID
@@ -258,7 +265,7 @@ func (s *Server) Annotate(ctx context.Context, req *mcp.CallToolRequest, in Anno
 			case strings.TrimSpace(b.File) == "":
 				fail(i, b, fmt.Errorf("file is required"))
 				continue
-			case strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "../"):
+			case !store.Inside(rel):
 				fail(i, b, fmt.Errorf("file is outside the project"))
 				continue
 			case b.Why == "":

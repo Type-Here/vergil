@@ -1,6 +1,6 @@
 // Sidebar webview: renders the state the extension sends and reports clicks.
 // It holds no logic: everything it shows is computed in logic.ts.
-import type { LinesView, MapNode, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, TraceView, WebviewMessage } from "../logic";
+import type { LinesView, MapNode, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, StepView, TraceView, WebviewMessage } from "../logic";
 
 declare function acquireVsCodeApi(): { postMessage(msg: unknown): void };
 
@@ -149,7 +149,31 @@ function traceMode(v: TraceView): HTMLElement {
   return h("div", { class: "lines" }, head, h("div", { class: "steps map" }, mapNodes(v.map)), foot);
 }
 
+function step(v: StepView): HTMLElement {
+  const s = state!.strings;
+  const toggle = h("button", { class: `switch${v.on ? " on" : ""}`, title: s.stepMode, onclick: () => post({ type: "stepMode", on: !v.on }) }, h("span", {}));
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-checked", String(v.on));
+  const box = h("section", { class: `step-mode${v.waiting ? " waiting" : ""}` }, h("div", { class: "row" }, h("span", { class: "label" }, s.stepMode), toggle));
+  const w = v.waiting;
+  if (!w) {
+    box.append(h("div", { class: "meta" }, v.on ? s.stepOn : s.stepOff));
+    return box;
+  }
+  box.append(
+    h("div", { class: "step-what", onclick: () => post({ type: "reveal", id: w.id }) }, `${s.stepWaiting} `, h("span", { class: "symbol" }, w.symbol)),
+    h("button", { class: "primary", onclick: () => post({ type: "approve", id: w.id }) }, s.approveGo),
+    h("button", { class: "secondary", onclick: () => post({ type: "requestChanges", id: w.id }) }, s.requestChanges),
+  );
+  return box;
+}
+
 function list(): HTMLElement {
+  const out = listBody();
+  return state!.step ? h("div", {}, step(state!.step), out) : out;
+}
+
+function listBody(): HTMLElement {
   const s = state!.strings;
   if (!state!.current) {
     const empty = h("div", { class: "empty" }, h("p", {}, s.empty), h("button", { class: "primary", onclick: () => post({ type: "connect" }) }, s.connect));

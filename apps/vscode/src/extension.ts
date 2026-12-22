@@ -22,6 +22,8 @@ import {
   sidebarStrings,
   traceCardMarkdown,
   traceCommand,
+  awaiting,
+  stepView,
   traceItems,
   traceMap,
   traceNumbers,
@@ -39,7 +41,7 @@ import type { Annotation, CodeDetail, DetailCheck, Prompt, Related, Resolved, Se
 const t = vscode.l10n.t;
 const ENABLED_COMMANDS = [
   "vergil.approve", "vergil.unapprove", "vergil.next", "vergil.goToSymbol", "vergil.detail", "vergil.lines", "vergil.explainAt",
-  "vergil.traceStep", "vergil.exportTrace",
+  "vergil.traceStep", "vergil.exportTrace", "vergil.requestChanges",
 ];
 
 function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): (...a: A) => void {
@@ -95,6 +97,9 @@ class Vergil implements vscode.CodeLensProvider {
   /** The flow being followed: current step and the path taken so far. */
   private flow: { trace: Trace; current: string; history: string[] } | undefined;
   private writingFlow = false;
+  private stepOn = false;
+  /** Explanations already on screen or known at startup: step mode opens only new ones. */
+  private seen: Set<string> | undefined;
   private flowThread: vscode.CommentThread | undefined;
   private readonly flowComments = vscode.comments.createCommentController("vergil.flow", "Vergil flow");
   private readonly badgeDeco = vscode.window.createTextEditorDecorationType({
@@ -183,6 +188,61 @@ class Vergil implements vscode.CodeLensProvider {
     await Promise.all([...docs].map((d) => this.resolveDocument(d)));
     await this.refreshTraces();
     await this.refreshSetup();
+    await this.openNewStep();
+  }
+
+  /** Step mode: brings the change the agent has just made on screen. */
+  private async openNewStep(): Promise<void> {
+    try {
+      this.stepOn = (await this.backend.stepMode()).enabled;
+    } catch (e) {
+      this.log.appendLine(`step mode failed: ${message(e)}`);
+    }
+    // An explanation written again after a correction keeps its id.
+    const key = (a: Annotation) => `${a.id} ${a.createdAt}`;
+    const seen = this.seen;
+    this.seen = new Set([...this.annotations.values()].map(key));
+    const fresh = seen && this.stepOn ? awaiting(this.sessions).find((a) => !seen.has(key(a))) : undefined;
+    if (fresh) {
+      this.lines = undefined;
+      this.closeFlow();
+      // The user may be typing elsewhere, in the agent's terminal for example.
+      await this.reveal(fresh.id, true);
+    } else this.updateViews();
+  }
+
+  async setStepMode(on: boolean): Promise<void> {
+    try {
+      this.stepOn = (await this.backend.setStepMode(on)).enabled;
+    } catch (e) {
+      void vscode.window.showErrorMessage(t("Vergil: could not change the step mode ({0})", message(e)));
+    }
+    for (const doc of vscode.workspace.textDocuments) await this.resolveDocument(doc); // the cards' buttons change
+    this.updateViews();
+  }
+
+  async toggleStepMode(): Promise<void> {
+    await this.setStepMode(!this.stepOn);
+    void vscode.window.showInformationMessage(
+      this.stepOn ? t("Vergil: step mode on. The agent stops after each change until you approve it.") : t("Vergil: step mode off."),
+    );
+  }
+
+  async requestChanges(arg?: unknown): Promise<void> {
+    const id = this.requireId(arg);
+    const a = id && this.annotations.get(id);
+    if (!id || !a) return;
+    if (!this.stepOn || a !== awaiting(this.sessions).find((x) => x.id === id)) {
+      void vscode.window.showInformationMessage(t("Vergil: corrections reach the agent only in step mode, for the changes it is waiting on."));
+      return;
+    }
+    const text = await vscode.window.showInputBox({
+      title: t("Ask for a correction"),
+      prompt: t("What should the agent change in {0}? It gets your message right away.", a.anchor.symbol || a.anchor.file),
+      placeHolder: t("e.g. use a constant instead of the number"),
+      ignoreFocusOut: true,
+    });
+    if (text?.trim()) await this.setStatus(id, "changes", text);
   }
 
   async refreshTraces(): Promise<void> {
@@ -290,6 +350,7 @@ class Vergil implements vscode.CodeLensProvider {
         position: positionInSession(this.sessions, a.id),
         detailStale: r.detailStale,
         related: this.related.get(a.id),
+        step: this.stepOn && awaiting(this.sessions).includes(a),
         t,
       }),
       true,
@@ -328,6 +389,7 @@ class Vergil implements vscode.CodeLensProvider {
   private sidebarState(): SidebarState {
     const groups = sidebarGroups(this.sessions, (a) => this.resolvedOf(a), this.currentId, t);
     const state: SidebarState = {
+      step: stepView(this.stepOn, this.sessions, this.currentId, t),
       mode: "list", current: groups[0], earlier: groups.slice(1), strings: sidebarStrings(t), traces: traceItems(this.traces, t),
     };
     if (this.flow) {
@@ -401,6 +463,12 @@ class Vergil implements vscode.CodeLensProvider {
       this.status.hide();
       return;
     }
+    const waiting = this.stepOn ? awaiting(this.sessions).length : 0;
+    if (waiting) {
+      this.status.text = `$(debug-pause) ${t("Vergil \u00b7 the agent is waiting for you")}`;
+      this.status.show();
+      return;
+    }
     const open = latest.annotations.filter((a) => a.status !== "approved").length;
     this.status.text =
       open === 0
@@ -468,6 +536,10 @@ class Vergil implements vscode.CodeLensProvider {
         return this.flowBack();
       case "exportTrace":
         return this.exportFlow();
+      case "stepMode":
+        return this.setStepMode(m.on);
+      case "requestChanges":
+        return this.requestChanges(m.id);
       case "newTrace":
         return this.newFlow();
       case "importTour":
@@ -832,9 +904,9 @@ class Vergil implements vscode.CodeLensProvider {
     }
   }
 
-  private async setStatus(id: string, status: Status): Promise<void> {
+  private async setStatus(id: string, status: Status, feedback?: string): Promise<void> {
     try {
-      const updated = await this.backend.setStatus(id, status);
+      const updated = await this.backend.setStatus(id, status, feedback);
       this.annotations.set(id, updated);
       this.regroup();
     } catch (e) {
@@ -847,7 +919,7 @@ class Vergil implements vscode.CodeLensProvider {
     this.updateViews();
   }
 
-  async reveal(id: string): Promise<void> {
+  async reveal(id: string, preserveFocus = false): Promise<void> {
     const a = this.annotations.get(id);
     if (!a) return;
     const file = this.absUri(a.anchor.file);
@@ -856,7 +928,7 @@ class Vergil implements vscode.CodeLensProvider {
       return;
     }
     const doc = await vscode.workspace.openTextDocument(file);
-    const editor = await vscode.window.showTextDocument(doc, { preview: false });
+    const editor = await vscode.window.showTextDocument(doc, { preview: false, preserveFocus });
     await this.resolveDocument(doc);
     const r = this.resolved.get(a.anchor.file)?.get(id);
     const range = toVsRange(r?.range ?? a.anchor.range);
@@ -1145,6 +1217,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("vergil.traceStep", (stepId: string) => vergil.flowStep(stepId)),
     vscode.commands.registerCommand("vergil.openTrace", (id: string) => vergil.openFlow(id)),
     vscode.commands.registerCommand("vergil.exportTrace", () => vergil.exportFlow()),
+    vscode.commands.registerCommand("vergil.requestChanges", (arg?: unknown) => vergil.requestChanges(arg)),
+    vscode.commands.registerCommand("vergil.toggleStepMode", () => vergil.toggleStepMode()),
     vscode.commands.registerCommand("vergil.newTrace", () => vergil.newFlow()),
     vscode.commands.registerCommand("vergil.importTour", () => vergil.importTour()),
     vscode.commands.registerCommand("vergil.explainSymbol", () => vergil.explainAtCursor()),

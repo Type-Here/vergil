@@ -34,6 +34,8 @@
   "command.previous": "Previous Explanation",
   "command.stepNext": "Next Line-by-Line Step",
   "command.stepPrevious": "Previous Line-by-Line Step",
+  "command.toggleStepMode": "Turn Step Mode On or Off",
+  "command.requestChanges": "Ask for a Correction (Step Mode)",
   "command.newTrace": "New Flow",
   "command.importTour": "Import a CodeTour Tour as a Flow",
   "command.exportTrace": "Export the Flow to CodeTour",

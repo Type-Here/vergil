@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
+import { awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -236,5 +236,28 @@ describe("flows", () => {
 
   test("the command for a new flow quotes what the user typed", () => {
     expect(traceCommand('  save  an "order" ')).toBe("/vergil:trace \"save an 'order'\"");
+  });
+});
+
+describe("step mode", () => {
+  const all = [ann("ann_10", "old"), ann("ann_21", "new", "approved"), ann("ann_22", "new", "changes"), ann("ann_23", "new"), ann("ann_24", "new", "read")];
+  const sessions = groupSessions(all);
+
+  test("waits on the open changes of the current request only", () => {
+    expect(awaiting(sessions).map((a) => a.id)).toEqual(["ann_23", "ann_24"]);
+    expect(stepView(true, sessions, undefined, fmt)).toEqual({ on: true, waiting: { id: "ann_23", symbol: "A.f" } });
+    expect(stepView(true, sessions, "ann_24", fmt).waiting?.id).toBe("ann_24");
+    expect(stepView(false, sessions, undefined, fmt)).toEqual({ on: false });
+    expect(stepView(true, [], undefined, fmt).waiting).toBeUndefined();
+  });
+
+  test("the card asks for an answer, and shows the correction", () => {
+    const opts = { state: "aligned" as const, range: { startLine: 1, endLine: 2 } };
+    const card = explanationMarkdown(all[3]!, { ...opts, step: true });
+    expect(card).toContain(commandUri("vergil.requestChanges", "ann_23"));
+    expect(card).toContain("Approve and continue");
+    expect(explanationMarkdown(all[3]!, opts)).not.toContain("vergil.requestChanges");
+    expect(explanationMarkdown({ ...all[2]!, feedback: "rename it" }, opts)).toContain("rename it");
+    expect(itemState(all[2]!, undefined, true)).toBe("changes");
   });
 });

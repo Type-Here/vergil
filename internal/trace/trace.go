@@ -110,7 +110,7 @@ func Build(s *store.Store, in Input, now time.Time) (model.Trace, []string, erro
 		rel := s.Rel(in.File)
 		st.Anchor = model.Anchor{File: rel, Symbol: strings.TrimSpace(in.Symbol)}
 		lines, ok := files[rel]
-		if !ok && !strings.HasPrefix(rel, "/") && !strings.HasPrefix(rel, "../") {
+		if !ok && store.Inside(rel) {
 			if b, err := os.ReadFile(s.Abs(rel)); err == nil {
 				lines = anchor.Lines(string(b))
 			}

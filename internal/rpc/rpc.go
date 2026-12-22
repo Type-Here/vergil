@@ -25,6 +25,7 @@ import (
 	"github.com/Type-Here/vergil/internal/index"
 	"github.com/Type-Here/vergil/internal/model"
 	"github.com/Type-Here/vergil/internal/setup"
+	"github.com/Type-Here/vergil/internal/step"
 	"github.com/Type-Here/vergil/internal/store"
 	"github.com/Type-Here/vergil/internal/trace"
 )
@@ -233,6 +234,11 @@ func summarize(t model.Trace) TraceSummary {
 	return out
 }
 
+// StepMode is the answer of step/get and the argument of step/set.
+type StepMode struct {
+	Enabled bool `json:"enabled"`
+}
+
 type traceParams struct {
 	ID   string   `json:"id"`
 	Path []string `json:"path,omitempty"` // traces/export: the steps followed, in order
@@ -310,8 +316,9 @@ type resolveParams struct {
 }
 
 type statusParams struct {
-	ID     string       `json:"id"`
-	Status model.Status `json:"status"`
+	ID       string       `json:"id"`
+	Status   model.Status `json:"status"`
+	Feedback string       `json:"feedback"` // with status "changes"
 }
 
 var errInvalidParams = errors.New("invalid params")
@@ -412,7 +419,18 @@ func (h *Handler) call(method string, params json.RawMessage) (any, error) {
 		if json.Unmarshal(params, &p) != nil || p.ID == "" || !p.Status.Valid() {
 			return nil, errInvalidParams
 		}
-		return h.Store.SetStatus(p.ID, p.Status)
+		if p.Status == model.StatusChanges && strings.TrimSpace(p.Feedback) == "" {
+			return nil, errInvalidParams
+		}
+		return h.Store.SetStatus(p.ID, p.Status, strings.TrimSpace(p.Feedback))
+	case "step/get":
+		return StepMode{step.Enabled(h.Store)}, nil
+	case "step/set":
+		var p StepMode
+		if json.Unmarshal(params, &p) != nil {
+			return nil, errInvalidParams
+		}
+		return p, step.Set(h.Store, p.Enabled)
 	}
 	return nil, errMethodNotFound{method}
 }

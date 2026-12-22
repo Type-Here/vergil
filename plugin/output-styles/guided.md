@@ -19,6 +19,8 @@ Vergil works out the lines, whether each block was added, modified or removed, a
 
 If `annotate` reports blocks it could not save, fix only those and call it again with them. Do not skip small changes.
 
+If a message from Vergil says that step mode is on, follow it instead: one small edit at a time, with one `annotate` call after each.
+
 ## Chat
 
 Keep the chat reply short: the explanations already live in the IDE. Do not repeat them; say what you did in one or two sentences and mention anything the user must decide.

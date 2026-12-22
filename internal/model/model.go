@@ -43,10 +43,11 @@ const (
 	StatusPending  Status = "pending"
 	StatusRead     Status = "read"
 	StatusApproved Status = "approved"
+	StatusChanges  Status = "changes" // the user asked for a correction (step mode)
 )
 
 func (s Status) Valid() bool {
-	return s == StatusPending || s == StatusRead || s == StatusApproved
+	return s == StatusPending || s == StatusRead || s == StatusApproved || s == StatusChanges
 }
 
 // Related points to another symbol connected to the annotated code.
@@ -111,6 +112,10 @@ type Annotation struct {
 	QA         []QA        `json:"qa,omitempty"` // questions asked in the line-by-line mode
 	Quiz       *Quiz       `json:"quiz"`
 	Status     Status      `json:"status"`
+	// Feedback is the correction the user asked for, with StatusChanges;
+	// FeedbackSent: the agent has received it.
+	Feedback     string `json:"feedback,omitempty"`
+	FeedbackSent bool   `json:"feedbackSent,omitempty"`
 }
 
 // Hunk is one block of a unified diff, as in Claude Code's structuredPatch.

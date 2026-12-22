@@ -82,6 +82,11 @@ func (s *Store) Rel(p string) string {
 	return filepath.ToSlash(r)
 }
 
+// Inside reports whether a path returned by Rel is inside the project.
+func Inside(rel string) bool {
+	return !strings.HasPrefix(rel, "/") && rel != ".." && !strings.HasPrefix(rel, "../") && !filepath.IsAbs(filepath.FromSlash(rel))
+}
+
 // Abs converts a project-relative path to an absolute one.
 func (s *Store) Abs(rel string) string {
 	if filepath.IsAbs(rel) {
@@ -190,8 +195,30 @@ func (s *Store) Annotation(id string) (model.Annotation, error) {
 	return a, err
 }
 
-// SetStatus updates the status of one annotation.
-func (s *Store) SetStatus(id string, st model.Status) (model.Annotation, error) {
+// ReadState reads a small state file directly under .vergil/.
+func (s *Store) ReadState(name string, v any) error {
+	b, err := os.ReadFile(s.dir(name))
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}
+
+// WriteState writes a small state file directly under .vergil/.
+func (s *Store) WriteState(name string, v any) error { return writeJSON(s.dir(name), v) }
+
+// StateTime returns when a state file was last written.
+func (s *Store) StateTime(name string) (time.Time, error) {
+	fi, err := os.Stat(s.dir(name))
+	if err != nil {
+		return time.Time{}, err
+	}
+	return fi.ModTime(), nil
+}
+
+// SetStatus updates the status of one annotation. The feedback is kept only
+// when the user asks for changes.
+func (s *Store) SetStatus(id string, st model.Status, feedback string) (model.Annotation, error) {
 	if !st.Valid() {
 		return model.Annotation{}, fmt.Errorf("invalid status %q", st)
 	}
@@ -199,7 +226,10 @@ func (s *Store) SetStatus(id string, st model.Status) (model.Annotation, error) 
 	if err != nil {
 		return a, err
 	}
-	a.Status = st
+	if st != model.StatusChanges {
+		feedback = ""
+	}
+	a.Status, a.Feedback, a.FeedbackSent = st, feedback, false
 	return a, s.SaveAnnotation(a)
 }
 

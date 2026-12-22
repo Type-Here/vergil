@@ -176,8 +176,17 @@ export class Backend {
     return this.request("anchors/resolve", { file, text });
   }
 
-  setStatus(id: string, status: Status): Promise<Annotation> {
-    return this.request("annotations/setStatus", { id, status });
+  setStatus(id: string, status: Status, feedback?: string): Promise<Annotation> {
+    return this.request("annotations/setStatus", { id, status, feedback });
+  }
+
+  /** Step mode: the agent stops at each change until the user answers. */
+  stepMode(): Promise<{ enabled: boolean }> {
+    return this.request("step/get");
+  }
+
+  setStepMode(enabled: boolean): Promise<{ enabled: boolean }> {
+    return this.request("step/set", { enabled });
   }
 
   /** Generates the summary and line-by-line notes with the detail model (seconds). */

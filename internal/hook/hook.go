@@ -2,6 +2,7 @@
 package hook
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"github.com/Type-Here/vergil/internal/model"
 	"github.com/Type-Here/vergil/internal/patch"
 	"github.com/Type-Here/vergil/internal/shelledit"
+	"github.com/Type-Here/vergil/internal/step"
 	"github.com/Type-Here/vergil/internal/store"
 )
 
@@ -77,7 +79,7 @@ func EditFromPayload(p Payload, s *store.Store, now time.Time) (model.Edit, bool
 		return model.Edit{}, false // failed calls carry the error text as a string
 	}
 	rel := s.Rel(in.FilePath)
-	if strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, store.DirName+"/") {
+	if !store.Inside(rel) || strings.HasPrefix(rel, store.DirName+"/") {
 		return model.Edit{}, false // outside the project, or our own files
 	}
 	e := model.Edit{ID: store.NewID("edit_"), Timestamp: now.UTC(), SessionID: p.SessionID, PromptID: p.Turn(), Tool: p.ToolName, File: rel}
@@ -105,8 +107,9 @@ func EditFromPayload(p Payload, s *store.Store, now time.Time) (model.Edit, bool
 	return e, true
 }
 
-// PostToolUse records the edit described by the payload.
-func PostToolUse(r io.Reader) error {
+// PostToolUse records the edit described by the payload. After annotate, in
+// step mode, it waits for the user and hands their answer to the agent.
+func PostToolUse(r io.Reader, w io.Writer) error {
 	var p Payload
 	if err := json.NewDecoder(r).Decode(&p); err != nil {
 		return err
@@ -114,6 +117,9 @@ func PostToolUse(r io.Reader) error {
 	s, err := store.New(ProjectRoot(p))
 	if err != nil {
 		return err
+	}
+	if isAnnotate(p.ToolName) {
+		return stepAnswer(p, s, w)
 	}
 	if p.ToolName == "Bash" {
 		base := model.Edit{Timestamp: time.Now().UTC(), SessionID: p.SessionID, PromptID: p.Turn(), Tool: p.ToolName}
@@ -148,25 +154,32 @@ func PostToolUse(r io.Reader) error {
 // through it.
 const unknownHash = "sha256:unknown"
 
+// patchText returns the patch of an apply_patch call.
+func patchText(input json.RawMessage) string {
+	var in struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(input, &in) == nil && in.Command != "" {
+		return in.Command
+	}
+	var text string // some versions may send the patch as a bare string
+	_ = json.Unmarshal(input, &text)
+	return text
+}
+
 // EditsFromApplyPatch builds one Edit per file changed by Codex's
 // apply_patch tool. The patch has no line numbers: they are found by
 // locating each hunk in the file as it is now (package codexpatch).
 func EditsFromApplyPatch(p Payload, s *store.Store, now time.Time) []model.Edit {
-	var in struct {
-		Command string `json:"command"`
-	}
-	if json.Unmarshal(p.ToolInput, &in) != nil || in.Command == "" {
-		var text string // some versions may send the patch as a bare string
-		if json.Unmarshal(p.ToolInput, &text) != nil {
-			return nil
-		}
-		in.Command = text
+	text := patchText(p.ToolInput)
+	if text == "" {
+		return nil
 	}
 	var resp string
 	if json.Unmarshal(p.ToolResponse, &resp) == nil && strings.HasPrefix(resp, "Exit code: ") && !strings.HasPrefix(resp, "Exit code: 0") {
 		return nil // the patch failed: nothing changed
 	}
-	files, err := codexpatch.Parse(in.Command)
+	files, err := codexpatch.Parse(text)
 	if err != nil {
 		return nil
 	}
@@ -176,7 +189,7 @@ func EditsFromApplyPatch(p Payload, s *store.Store, now time.Time) []model.Edit 
 			continue // nothing left to explain in the file
 		}
 		rel := s.Rel(f.Target())
-		if strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "../") || strings.HasPrefix(rel, store.DirName+"/") {
+		if !store.Inside(rel) || strings.HasPrefix(rel, store.DirName+"/") {
 			continue
 		}
 		b, err := os.ReadFile(s.Abs(rel))
@@ -207,25 +220,30 @@ func EditsFromApplyPatch(p Payload, s *store.Store, now time.Time) []model.Edit 
 }
 
 // PreToolUse saves, before a shell command, the files git reports as
-// changed, so PostToolUse can tell what the command itself changed.
-func PreToolUse(r io.Reader) error {
+// changed, so PostToolUse can tell what the command itself changed. Before
+// an edit, in step mode, it holds the agent until the user has answered.
+func PreToolUse(r io.Reader, w io.Writer) error {
 	var p Payload
 	if err := json.NewDecoder(r).Decode(&p); err != nil {
 		return err
-	}
-	if p.ToolName != "Bash" || p.ToolUseID == "" {
-		return nil
 	}
 	s, err := store.New(ProjectRoot(p))
 	if err != nil {
 		return err
 	}
+	if p.ToolName == "Edit" || p.ToolName == "Write" || p.ToolName == "apply_patch" {
+		return stepGate(p, s, w)
+	}
+	if p.ToolName != "Bash" || p.ToolUseID == "" {
+		return nil
+	}
 	return shelledit.Before(s, p.ToolUseID, time.Now())
 }
 
 // UserPromptSubmit records the user's request, so the IDE can title the
-// changes it led to. It never blocks the prompt.
-func UserPromptSubmit(r io.Reader) error {
+// changes it led to, and in step mode tells the agent how to work. It never
+// blocks the prompt.
+func UserPromptSubmit(r io.Reader, w io.Writer) error {
 	var p Payload
 	if err := json.NewDecoder(r).Decode(&p); err != nil {
 		return err
@@ -241,7 +259,17 @@ func UserPromptSubmit(r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	return s.SavePrompt(model.Prompt{ID: p.Turn(), SessionID: p.SessionID, Text: text, Timestamp: time.Now().UTC()})
+	if err := s.SavePrompt(model.Prompt{ID: p.Turn(), SessionID: p.SessionID, Text: text, Timestamp: time.Now().UTC()}); err != nil {
+		return err
+	}
+	if step.Active(s, time.Now()) {
+		context := step.Instructions
+		if left, err := step.Leftover(s, p.SessionID); err == nil && left.Outcome == step.Corrections {
+			context += "\n\n" + left.Message()
+		}
+		return addContext(w, "UserPromptSubmit", context)
+	}
+	return nil
 }
 
 // StopDecision is written to stdout to keep Claude working.
@@ -257,26 +285,50 @@ func Stop(r io.Reader, w io.Writer) error {
 	if err := json.NewDecoder(r).Decode(&p); err != nil {
 		return err
 	}
-	if p.StopHookActive || os.Getenv("VERGIL_STOP_REMINDER") == "0" {
-		return nil
-	}
 	s, err := store.New(ProjectRoot(p))
 	if err != nil {
 		return err
 	}
+	if !p.StopHookActive && os.Getenv("VERGIL_STOP_REMINDER") != "0" {
+		gaps, err := turnGaps(p, s)
+		if err != nil {
+			return err
+		}
+		if len(gaps) > 0 {
+			return json.NewEncoder(w).Encode(StopDecision{Decision: "block", Reason: StopReason(gaps)})
+		}
+	}
+	// Step mode, for an agent that skipped the wait after annotate: its last
+	// change needs an answer too.
+	if !step.Active(s, time.Now()) {
+		return nil
+	}
+	reply, err := step.NewWaiter(s).Wait(context.Background(), p.turn())
+	if err != nil || reply.Outcome != step.Corrections {
+		return err
+	}
+	return json.NewEncoder(w).Encode(StopDecision{Decision: "block", Reason: reply.Message()})
+}
+
+func (p Payload) turn() changes.Turn {
+	return changes.Turn{SessionID: p.SessionID, PromptID: p.Turn()}
+}
+
+// turnGaps returns the changes of the payload's turn without explanation.
+func turnGaps(p Payload, s *store.Store) ([]changes.Gap, error) {
 	edits, err := s.Edits()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	anns, err := s.Annotations()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	turn := changes.Turn{SessionID: p.SessionID, PromptID: p.Turn()}
+	turn := p.turn()
 	if turn.PromptID == "" { // older Claude Code: fall back to the newest edit's turn
 		var ok bool
 		if turn, ok = changes.SessionTurn(edits, p.SessionID); !ok {
-			return nil
+			return nil, nil
 		}
 	}
 	files := changes.Load(s, edits, turn, time.Now())
@@ -284,10 +336,7 @@ func Stop(r io.Reader, w io.Writer) error {
 	for _, path := range changes.Paths(files) {
 		gaps = append(gaps, changes.Gaps(files[path], anns)...)
 	}
-	if len(gaps) == 0 {
-		return nil
-	}
-	return json.NewEncoder(w).Encode(StopDecision{Decision: "block", Reason: StopReason(gaps)})
+	return gaps, nil
 }
 
 // StopReason lists the unexplained changes and asks for one annotate call.

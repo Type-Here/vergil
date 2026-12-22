@@ -191,6 +191,9 @@ func Gaps(f *File, anns []model.Annotation) []Gap {
 		if r.State == anchor.Lost {
 			continue
 		}
+		if a.Anchor.Symbol != "" && a.Kind != model.KindRemoved {
+			r.Range = anchor.WithLead(f.Lines, r.Range)
+		}
 		for _, id := range append([]string{a.EditID}, a.EditIDs...) {
 			if id != "" {
 				covered[id] = append(covered[id], r.Range)

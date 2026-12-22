@@ -14,6 +14,7 @@ import (
 	"github.com/Type-Here/vergil/internal/hook"
 	"github.com/Type-Here/vergil/internal/mcpserver"
 	"github.com/Type-Here/vergil/internal/rpc"
+	"github.com/Type-Here/vergil/internal/step"
 	"github.com/Type-Here/vergil/internal/store"
 )
 
@@ -61,6 +62,9 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		go step.Beat(ctx, st)
 		return (&rpc.Handler{Store: st, Version: version}).Serve(os.Stdin, os.Stdout)
 	case "hook":
 		if len(args) < 2 {
@@ -68,13 +72,13 @@ func run(args []string) error {
 		}
 		switch args[1] {
 		case "pre-tool-use":
-			return hook.PreToolUse(os.Stdin)
+			return hook.PreToolUse(os.Stdin, os.Stdout)
 		case "post-tool-use":
-			return hook.PostToolUse(os.Stdin)
+			return hook.PostToolUse(os.Stdin, os.Stdout)
 		case "stop":
 			return hook.Stop(os.Stdin, os.Stdout)
 		case "user-prompt-submit":
-			return hook.UserPromptSubmit(os.Stdin)
+			return hook.UserPromptSubmit(os.Stdin, os.Stdout)
 		}
 		return fmt.Errorf("unknown hook event %q", args[1])
 	case "version", "--version":
