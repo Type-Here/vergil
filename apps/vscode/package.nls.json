@@ -34,6 +34,8 @@
   "command.previous": "Previous Explanation",
   "command.stepNext": "Next Line-by-Line Step",
   "command.stepPrevious": "Previous Line-by-Line Step",
+  "command.exportRequest": "Export the Explanations of a Request to Markdown",
+  "config.quiz": "Offer **Quiz me** in the explanation cards: an optional question about what the code does, written by the detail model.",
   "command.quiz": "Quiz Me on This Change",
   "command.toggleStepMode": "Turn Step Mode On or Off",
   "command.requestChanges": "Ask for a Correction (Step Mode)",

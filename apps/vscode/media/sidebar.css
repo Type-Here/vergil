@@ -90,6 +90,15 @@ a.link:hover {
   height: 100%;
   background: var(--accent);
 }
+.current-group .caption.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.current-group .caption.row .small-link {
+  margin-top: 0;
+}
 .current-group .caption {
   margin: 6px 0 12px;
 }

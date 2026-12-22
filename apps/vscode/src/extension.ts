@@ -22,6 +22,9 @@ import {
   sidebarStrings,
   traceCardMarkdown,
   traceCommand,
+  requestMarkdown,
+  vergilSharing,
+  withVergilSharing,
   currentQuiz,
   quizView,
   awaiting,
@@ -38,6 +41,7 @@ import {
   withVergilIgnored,
 } from "./logic";
 import { Sidebar } from "./sidebar";
+import type { Sharing } from "./logic";
 import type { Annotation, CodeDetail, DetailCheck, Prompt, Related, Resolved, SetupStatus, Status, Trace, TraceSummary } from "./types";
 
 const t = vscode.l10n.t;
@@ -45,6 +49,11 @@ const ENABLED_COMMANDS = [
   "vergil.approve", "vergil.unapprove", "vergil.next", "vergil.goToSymbol", "vergil.detail", "vergil.lines", "vergil.explainAt",
   "vergil.traceStep", "vergil.exportTrace", "vergil.requestChanges", "vergil.quiz",
 ];
+
+/** "Quiz me" in the explanation cards (setting vergil.quiz). */
+function quizEnabled(): boolean {
+  return vscode.workspace.getConfiguration("vergil").get<boolean>("quiz", true);
+}
 
 function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): (...a: A) => void {
   let timer: NodeJS.Timeout | undefined;
@@ -216,6 +225,55 @@ class Vergil implements vscode.CodeLensProvider {
     } else this.updateViews();
   }
 
+  /** Draws the cards again, after a setting that changes them. */
+  async rerender(): Promise<void> {
+    for (const doc of vscode.workspace.textDocuments) await this.resolveDocument(doc);
+    this.updateViews();
+  }
+
+  /** Opens the explanations of a request as a Markdown document, and copies them. */
+  async exportRequest(id?: string): Promise<void> {
+    let s = this.sessions.find((x) => x.id === id);
+    if (!s) {
+      const pick = await vscode.window.showQuickPick(
+        this.sessions.map((x) => ({ label: x.title || x.startedAt, description: t("{0} changes", x.annotations.length), id: x.id })),
+        { title: t("Export to Markdown") },
+      );
+      s = pick && this.sessions.find((x) => x.id === pick.id);
+    }
+    if (!s) return;
+    const md = requestMarkdown(s, (a) => this.resolvedOf(a)?.range ?? a.anchor.range, t);
+    await vscode.env.clipboard.writeText(md);
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: "markdown", content: md }), { preview: false });
+    void vscode.window.showInformationMessage(t("Vergil: the explanations are copied, ready for a pull request description."));
+  }
+
+  private gitignorePath(): string | undefined {
+    return fs.existsSync(path.join(this.root, ".git")) ? path.join(this.root, ".gitignore") : undefined;
+  }
+
+  private sharing(): Sharing | undefined {
+    const file = this.gitignorePath();
+    if (!file) return undefined;
+    return vergilSharing(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined);
+  }
+
+  async setSharing(shared: boolean): Promise<void> {
+    const file = this.gitignorePath();
+    if (!file) return;
+    if (shared) {
+      const yes = t("Share");
+      const msg = t("Share the explanations and flows of this project with git? They are committed with your code; your requests, raw edits and caches stay on this computer.");
+      if ((await vscode.window.showWarningMessage(msg, { modal: true }, yes)) !== yes) return;
+    }
+    const current = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined;
+    fs.writeFileSync(file, withVergilSharing(current, shared));
+    this.updateViews();
+    void vscode.window.showInformationMessage(
+      shared ? t("Vergil: .gitignore updated. Commit .vergil/annotations and .vergil/traces to share them.") : t("Vergil: .gitignore updated. Explanations stay on this computer."),
+    );
+  }
+
   async setStepMode(on: boolean): Promise<void> {
     try {
       this.stepOn = (await this.backend.setStepMode(on)).enabled;
@@ -356,6 +414,7 @@ class Vergil implements vscode.CodeLensProvider {
         detailStale: r.detailStale,
         related: this.related.get(a.id),
         step: this.stepOn && awaiting(this.sessions).includes(a),
+        quiz: quizEnabled(),
         t,
       }),
       true,
@@ -410,7 +469,13 @@ class Vergil implements vscode.CodeLensProvider {
         return state;
       }
     }
-    if (this.setup) state.setup = setupView(this.setup, t, { test: this.detailTest, devPlugin: this.devPlugin() });
+    if (this.setup) state.setup = setupView(this.setup, t, {
+        test: this.detailTest,
+        devPlugin: this.devPlugin(),
+        step: this.stepOn,
+        quiz: quizEnabled(),
+        sharing: this.sharing(),
+      });
     const v = this.linesView();
     if (v) {
       state.mode = "lines";
@@ -560,6 +625,13 @@ class Vergil implements vscode.CodeLensProvider {
         return this.answerQuiz(m.choice);
       case "quizAnother":
         return this.openQuiz(this.quizMode?.id ?? "", true);
+      case "exportRequest":
+        return this.exportRequest(m.id);
+      case "setQuiz":
+        await vscode.workspace.getConfiguration("vergil").update("quiz", m.on, vscode.ConfigurationTarget.Global);
+        return this.rerender();
+      case "sharing":
+        return this.setSharing(m.shared);
       case "newTrace":
         return this.newFlow();
       case "importTour":
@@ -1309,6 +1381,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("vergil.traceStep", (stepId: string) => vergil.flowStep(stepId)),
     vscode.commands.registerCommand("vergil.openTrace", (id: string) => vergil.openFlow(id)),
     vscode.commands.registerCommand("vergil.exportTrace", () => vergil.exportFlow()),
+    vscode.commands.registerCommand("vergil.exportRequest", () => vergil.exportRequest()),
     vscode.commands.registerCommand("vergil.quiz", (arg?: unknown) => vergil.quiz(arg)),
     vscode.commands.registerCommand("vergil.requestChanges", (arg?: unknown) => vergil.requestChanges(arg)),
     vscode.commands.registerCommand("vergil.toggleStepMode", () => vergil.toggleStepMode()),
@@ -1329,6 +1402,7 @@ export function activate(context: vscode.ExtensionContext): void {
       return vergil.refreshAll();
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("vergil.quiz")) void vergil.rerender();
       if (e.affectsConfiguration("vergil.language") || e.affectsConfiguration("vergil.detail")) {
         backend.restart();
         vergil.resetDetailTest();

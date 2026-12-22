@@ -67,7 +67,7 @@ Vergil has two parts: the VS Code extension, which shows the explanations, and t
    Trust the Vergil hooks when Codex asks: without them, changes are not recorded.
 3. Start Claude Code (or Codex) in your project and ask for a change. The plugin tells Claude to explain each turn's changes; `/output-style vergil:guided` additionally keeps the chat replies short.
 
-Explanations are stored in `.vergil/` in your project. *Connect an Agent* adds it to `.gitignore`; remove that line to share explanations with your team.
+Explanations are stored in `.vergil/` in your project. *Connect an Agent* adds it to `.gitignore`. To share explanations and flows with your team, use *Team* in the sidebar's Setup: it versions `.vergil/annotations/`, `.vergil/traces/` and `.vergil/config.json`, while your requests (which may say private things), raw edits, caches and the IDE state stay local.
 
 ## Trying it from source
 
@@ -93,6 +93,7 @@ make vscode           # builds the extension
 More ways to read the code:
 - **Go to:** each explanation links the symbols its block calls and the places that call it, computed by the backend from a tree-sitter index of the project.
 - **Explain This Function** (editor context menu, or the sparkle next to a linked symbol): a line-by-line walkthrough of any function, also unchanged ones, cached by content.
+- **Export to Markdown:** next to each request in the sidebar. Opens the explanations as a Markdown document, grouped by file, and copies it: ready for a pull request description.
 - **Quiz me:** a multiple-choice question about what a changed block does, written by the detail model when you ask for it. Answer it in the sidebar to see whether you were right, why, and the lines that show it; *Another question* asks about something else. It is optional: approval never depends on it.
 - **Question about this line:** in the line-by-line mode, ask about the current step; the answer is kept with the explanation.
 - **Setup** (bottom of the Vergil sidebar): which agents are connected, the effective language and detail model with where they are set, and a test of the detail model.

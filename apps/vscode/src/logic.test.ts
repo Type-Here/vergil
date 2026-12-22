@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
+import { requestMarkdown, vergilSharing, withVergilSharing, currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -281,5 +281,33 @@ describe("quiz", () => {
     const done = quizView({ ...a, quizzes: [q(1), q(2)] }, { index: 1, loading: false }, true, fmt);
     expect([done.answer, done.chosen, done.explanation, done.stale]).toEqual([1, 2, "Because.", true]);
     expect(explanationMarkdown(a, { state: "aligned", range: { startLine: 1, endLine: 2 } })).toContain(commandUri("vergil.quiz", "ann_1"));
+  });
+});
+
+describe("export and sharing", () => {
+  test("a request as Markdown, by file", () => {
+    const a = (id: string, file: string, symbol: string, kind: Annotation["kind"], why: string) =>
+      ({ ...ann(id, "s", id === "ann_11" ? "approved" : "pending"), summary: id === "ann_11" ? "Does x." : undefined, kind, why, anchor: { file, symbol, range: { startLine: 3, endLine: 9 } } }) as Annotation;
+    const [s] = groupSessions([a("ann_11", "src/a.ts", "A.f", "added", "Needed\nfor X."), a("ann_12", "src/b.ts", "", "modified", "Import."), a("ann_13", "src/a.ts", "old", "removed", "Unused.")],
+      [{ id: "s", sessionId: "s", text: "Add X", timestamp: "" }]);
+    const md = requestMarkdown(s!, (x) => x.anchor.range, fmt);
+    expect(md).toBe(
+      "## Add X\n\n3 changes in 2 files \u00b7 1 approved\n\n### `src/a.ts`\n\n- **`A.f`** (added \u00b7 lines 3-9): Needed for X.\n  What it does: Does x.\n- **`old`** (removed): Unused.\n\n" +
+        "### `src/b.ts`\n\n- **(top level)** (modified \u00b7 lines 3-9): Import.\n",
+    );
+  });
+
+  test("switches .gitignore between local and shared, keeping the rest", () => {
+    const local = "node_modules/\n# Vergil explanations (local; remove to share them with your team)\n.vergil/\n";
+    expect(vergilSharing(local)).toBe("local");
+    expect(vergilSharing("node_modules/\n")).toBe("none");
+    expect(vergilSharing(undefined)).toBe("none");
+    const shared = withVergilSharing(local, true);
+    expect(vergilSharing(shared)).toBe("shared");
+    expect(shared).toStartWith("node_modules/\n\n# Vergil: explanations");
+    expect(shared).toContain(".vergil/*\n!.vergil/annotations/\n!.vergil/traces/\n!.vergil/config.json\n");
+    expect(shared).not.toContain("prompts");
+    expect(withVergilSharing(shared, false)).toBe("node_modules/\n\n# Vergil explanations (local; remove to share them with your team)\n.vergil/\n");
+    expect(withVergilSharing(undefined, true)).toStartWith("# Vergil:");
   });
 });

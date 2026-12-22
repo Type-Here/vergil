@@ -66,13 +66,13 @@ function group(g: SidebarGroup, current: boolean): HTMLElement {
       h("div", { class: "label" }, s.currentRequest),
       h("div", { class: "title" }, g.title),
       progressBar(g.approved, g.total),
-      h("div", { class: "caption" }, g.caption),
+      h("div", { class: "caption row" }, h("span", {}, g.caption), h("a", { class: "link small-link", onclick: () => post({ type: "exportRequest", id: g.id }) }, s.exportRequest)),
       h("div", { class: "items" }, ...g.items.map(item)),
     );
   }
   const details = h("details", { class: "group" });
   details.append(h("summary", {}, h("span", { class: "title small" }, g.title), h("span", { class: "caption" }, ` \u00b7 ${g.approved}/${g.total}`)));
-  details.append(h("div", { class: "items" }, ...g.items.map(item)));
+  details.append(h("div", { class: "items" }, ...g.items.map(item)), h("a", { class: "link small-link", onclick: () => post({ type: "exportRequest", id: g.id }) }, s.exportRequest));
   return details;
 }
 

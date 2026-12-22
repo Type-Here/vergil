@@ -117,6 +117,8 @@ export function explanationMarkdown(
     related?: Related[];
     /** Step mode: the agent may be waiting for an answer about this change. */
     step?: boolean;
+    /** "Quiz me" is offered (setting vergil.quiz). */
+    quiz?: boolean;
     t?: T;
   },
 ): string {
@@ -152,7 +154,7 @@ export function explanationMarkdown(
       ? []
       : [
           `[$(list-ordered) ${t("Line by line")}](${commandUri("vergil.lines", a.id)})`,
-          `[$(mortar-board) ${t("Quiz me")}](${commandUri("vergil.quiz", a.id)})`,
+          ...(opts.quiz === false ? [] : [`[$(mortar-board) ${t("Quiz me")}](${commandUri("vergil.quiz", a.id)})`]),
         ];
   const approve =
     a.status === "approved"
@@ -248,6 +250,9 @@ export type WebviewMessage =
   | { type: "exportTrace" }
   | { type: "importTour" }
   | { type: "newTrace" }
+  | { type: "exportRequest"; id: string }
+  | { type: "setQuiz"; on: boolean }
+  | { type: "sharing"; shared: boolean }
   | { type: "quiz"; id: string }
   | { type: "quizAnswer"; choice: number }
   | { type: "quizAnother" }
@@ -459,6 +464,7 @@ export function sidebarStrings(t: T): Record<string, string> {
     flows: t("Saved flows"),
     flow: t("Flow"),
     exportTour: t("Export to CodeTour"),
+    exportRequest: t("Export to Markdown"),
     importTour: t("Import from CodeTour"),
     newFlow: t("New flow"),
     quiz: t("Quiz me"),
@@ -564,7 +570,7 @@ function sourceLabel(src: SetupSetting["source"], t: T): string {
 export function setupView(
   st: SetupStatus,
   t: T,
-  opts: { test?: DetailCheck | "running"; devPlugin?: string } = {},
+  opts: { test?: DetailCheck | "running"; devPlugin?: string; step?: boolean; quiz?: boolean; sharing?: Sharing } = {},
 ): SetupView {
   const agents: SetupRow[] = st.agents.map((a) => {
     if (a.connected && a.needsApproval) {
@@ -590,7 +596,28 @@ export function setupView(
       note: sourceLabel(st.detailProvider.source === "default" ? st.detailModel.source : st.detailProvider.source, t),
       action: st.detailProvider.value === "off" ? undefined : { label: t("Test"), message: { type: "testDetail" } },
     },
+    {
+      label: t("Step mode"),
+      value: opts.step ? t("on") : t("off"),
+      note: t("the agent stops after each change"),
+      action: { label: opts.step ? t("Turn off") : t("Turn on"), message: { type: "stepMode", on: !opts.step } },
+    },
+    {
+      label: t("Quiz me"),
+      value: opts.quiz === false ? t("off") : t("on"),
+      note: t("in the explanation card"),
+      action: { label: opts.quiz === false ? t("Turn on") : t("Turn off"), message: { type: "setQuiz", on: opts.quiz === false } },
+    },
   ];
+  if (opts.sharing && opts.sharing !== "none") {
+    const shared = opts.sharing === "shared";
+    settings.push({
+      label: t("Team"),
+      value: shared ? t("explanations and flows shared with git") : t("explanations stay on this computer"),
+      note: shared ? t("your requests and caches stay local") : t(".vergil/ is in .gitignore"),
+      action: { label: shared ? t("Keep local") : t("Share"), message: { type: "sharing", shared: !shared } },
+    });
+  }
   let test: SetupView["test"];
   if (opts.test === "running") test = { state: "running", text: t("Testing the detail model...") };
   else if (opts.test?.ok) test = { state: "ok", text: t("{0} answered in {1} s", opts.test.model ?? "", (opts.test.millis / 1000).toFixed(1)) };
@@ -604,6 +631,57 @@ export function setupView(
     error: st.configError,
     devPlugin: opts.devPlugin,
   };
+}
+
+// ---- export and sharing -------------------------------------------------------
+
+/**
+ * The explanations of one request as Markdown, for a pull request
+ * description or a review: grouped by file, in the order they were made.
+ */
+export function requestMarkdown(s: Session, at: (a: Annotation) => { startLine: number; endLine: number } | undefined, t: T): string {
+  const p = progress(s);
+  const out = [`## ${s.title || t("Changes of {0}", s.startedAt ? new Date(s.startedAt).toLocaleString() : "")}`, ""];
+  const files = [...new Set(s.annotations.map((a) => a.anchor.file))];
+  out.push(t("{0} changes in {1} files \u00b7 {2} approved", p.total, files.length, p.approved), "");
+  for (const file of files) {
+    out.push(`### \`${file}\``, "");
+    for (const a of s.annotations.filter((x) => x.anchor.file === file)) {
+      const r = at(a);
+      const where = a.kind === "removed" || !r ? "" : ` \u00b7 ${t("lines {0}-{1}", r.startLine, r.endLine)}`;
+      const name = a.anchor.symbol ? `\`${a.anchor.symbol}\`` : t("(top level)");
+      const why = (a.why ?? "").replace(/\s+/g, " ").trim();
+      out.push(`- **${name}** (${kindLabel(a.kind, t).toLowerCase()}${where})${why ? `: ${why}` : ""}`);
+      if (a.summary) out.push(`  ${t("What it does:")} ${a.summary.replace(/\s+/g, " ").trim()}`);
+    }
+    out.push("");
+  }
+  return out.join("\n").trimEnd() + "\n";
+}
+
+/** Whether .vergil/ is kept out of git ("local"), partly versioned ("shared"), or neither. */
+export type Sharing = "local" | "shared" | "none";
+
+const vergilLine = /^!?\/?\.vergil(\/.*)?$/;
+
+export function vergilSharing(gitignore: string | undefined): Sharing {
+  const lines = (gitignore ?? "").split(/\r?\n/).map((l) => l.trim());
+  if (lines.includes("!.vergil/annotations/")) return "shared";
+  return lines.some((l) => /^\/?\.vergil\/?(\*\*?)?$/.test(l)) ? "local" : "none";
+}
+
+/**
+ * The .gitignore with Vergil's lines replaced. Shared: explanations, flows
+ * and the project settings go into git; the user's requests (which may say
+ * private things), raw edits, caches and the IDE state stay local.
+ */
+export function withVergilSharing(gitignore: string | undefined, shared: boolean): string {
+  const kept = (gitignore ?? "").split(/\r?\n/).filter((l) => !vergilLine.test(l.trim()) && !l.trim().startsWith("# Vergil"));
+  while (kept.length && kept[kept.length - 1]!.trim() === "") kept.pop();
+  const block = shared
+    ? ["# Vergil: explanations and flows are shared; requests and caches stay local", ".vergil/*", "!.vergil/annotations/", "!.vergil/traces/", "!.vergil/config.json"]
+    : ["# Vergil explanations (local; remove to share them with your team)", ".vergil/"];
+  return [...kept, ...(kept.length ? [""] : []), ...block, ""].join("\n");
 }
 
 // ---- guided flows -----------------------------------------------------------
