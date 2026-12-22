@@ -32,7 +32,26 @@ type Config struct {
 	// Language of the explanations, e.g. "Italian". Empty: the language the
 	// user writes to the agent in.
 	Language string `json:"language,omitempty"`
-	Detail   Detail `json:"detail,omitempty"`
+	// Explanations: which changes the agent explains (ExplainAlways,
+	// ExplainEssential, ExplainOff). Unknown values count as ExplainAlways.
+	Explanations string `json:"explanations,omitempty"`
+	Detail       Detail `json:"detail,omitempty"`
+}
+
+// Explanation levels.
+const (
+	ExplainAlways    = "always"    // every change, imports included
+	ExplainEssential = "essential" // what is not obvious: Vergil skips imports, comments, whitespace; the agent judges the rest
+	ExplainOff       = "off"       // none: Vergil records the changes without a why
+)
+
+// Level returns the explanation level, ExplainAlways for unknown values.
+func (c Config) Level() string {
+	switch l := strings.ToLower(strings.TrimSpace(c.Explanations)); l {
+	case ExplainEssential, ExplainOff:
+		return l
+	}
+	return ExplainAlways
 }
 
 // Providers and their defaults.
@@ -113,6 +132,7 @@ type field struct {
 
 var fields = []field{
 	{"language", func(c *Config) *string { return &c.Language }, func(c *Config) string { return c.Language }},
+	{"explanations", func(c *Config) *string { return &c.Explanations }, func(c *Config) string { return c.Explanations }},
 	{"detail.provider", func(c *Config) *string { return &c.Detail.Provider }, func(c *Config) string { return c.Detail.Provider }},
 	{"detail.model", func(c *Config) *string { return &c.Detail.Model }, func(c *Config) string { return c.Detail.Model }},
 	{"detail.baseUrl", func(c *Config) *string { return &c.Detail.BaseURL }, func(c *Config) string { return c.Detail.BaseURL }},
@@ -122,6 +142,7 @@ var fields = []field{
 
 var envNames = map[string]string{
 	"language":         "VERGIL_LANGUAGE",
+	"explanations":     "VERGIL_EXPLANATIONS",
 	"detail.provider":  "VERGIL_DETAIL_PROVIDER",
 	"detail.model":     "VERGIL_DETAIL_MODEL",
 	"detail.baseUrl":   "VERGIL_DETAIL_BASE_URL",
@@ -191,4 +212,33 @@ func (d Detail) withDefaults() Detail {
 		}
 	}
 	return d
+}
+
+// SetProject writes one top-level setting into the project file, keeping
+// the others as they are. An empty value removes the setting.
+func SetProject(projectRoot, key, value string) error {
+	path := ProjectFile(projectRoot)
+	m := map[string]any{}
+	b, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(b, &m); err != nil {
+			return errors.New(path + ": " + err.Error())
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	if value == "" {
+		delete(m, key)
+	} else {
+		m[key] = value
+	}
+	out, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(out, '\n'), 0o644)
 }

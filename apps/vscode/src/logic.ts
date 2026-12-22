@@ -137,6 +137,7 @@ export function explanationMarkdown(
     }
   }
   if (a.why) parts.push(`${label(t("Why"))} &nbsp; ${escapeMd(a.why)}`);
+  else if (skippedNote(a, t)) parts.push(`$(info) ${escapeMd(skippedNote(a, t)!)}`);
   if (a.status === "changes" && a.feedback) parts.push(`${label(t("Correction requested"))} &nbsp; ${escapeMd(a.feedback)}`);
   const related = opts.related ?? a.related;
   if (related?.length) {
@@ -257,6 +258,7 @@ export type WebviewMessage =
   | { type: "quizAnswer"; choice: number }
   | { type: "quizAnother" }
   | { type: "stepMode"; on: boolean }
+  | { type: "explanations" }
   | { type: "requestChanges"; id: string }
   | { type: "allowCodex" }
   | { type: "testDetail" }
@@ -557,6 +559,28 @@ export function withCodexApproval(content: string | undefined): string | undefin
 
 // ---- setup section ----------------------------------------------------------
 
+/** Why a block has no explanation, when Vergil recorded it itself. */
+export function skippedNote(a: Annotation, t: T): string | undefined {
+  if (a.why) return undefined;
+  switch (a.skipped) {
+    case "trivial":
+      return t("Obvious change (import, comment or spacing): no explanation asked.");
+    case "agent":
+      return t("The agent judged this change obvious and did not explain it.");
+    case "off":
+      return t("Explanations are off: the agent did not explain this change.");
+    case "ignored":
+      return t("The agent did not explain this change.");
+  }
+  return undefined;
+}
+
+export function explanationLevelLabel(level: string, t: T): string {
+  return (
+    { always: t("every change"), essential: t("only what is not obvious"), off: t("never") } as Record<string, string>
+  )[level] ?? t("every change");
+}
+
 function sourceLabel(src: SetupSetting["source"], t: T): string {
   return {
     default: t("default"),
@@ -590,6 +614,12 @@ export function setupView(
   const detail = st.detailProvider.value === "off" ? t("off") : `${st.detailProvider.value} \u00b7 ${st.detailModel.value || "?"}`;
   const settings: SetupRow[] = [
     { label: t("Language"), value: lang, note: sourceLabel(st.language.source, t) },
+    {
+      label: t("Explanations"),
+      value: explanationLevelLabel(st.explanations?.value ?? "always", t),
+      note: sourceLabel(st.explanations?.source ?? "default", t),
+      action: { label: t("Change"), message: { type: "explanations" } },
+    },
     {
       label: t("Detail model"),
       value: detail,
@@ -651,7 +681,8 @@ export function requestMarkdown(s: Session, at: (a: Annotation) => { startLine: 
       const where = a.kind === "removed" || !r ? "" : ` \u00b7 ${t("lines {0}-{1}", r.startLine, r.endLine)}`;
       const name = a.anchor.symbol ? `\`${a.anchor.symbol}\`` : t("(top level)");
       const why = (a.why ?? "").replace(/\s+/g, " ").trim();
-      out.push(`- **${name}** (${kindLabel(a.kind, t).toLowerCase()}${where})${why ? `: ${why}` : ""}`);
+      const note = why ? "" : skippedNote(a, t);
+      out.push(`- **${name}** (${kindLabel(a.kind, t).toLowerCase()}${where})${why ? `: ${why}` : note ? ` \u2014 _${note}_` : ""}`);
       if (a.summary) out.push(`  ${t("What it does:")} ${a.summary.replace(/\s+/g, " ").trim()}`);
     }
     out.push("");

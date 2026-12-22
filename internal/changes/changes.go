@@ -4,6 +4,7 @@
 package changes
 
 import (
+	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -24,6 +25,8 @@ type Change struct {
 	Touched []int // touched lines still present (deletion points included)
 	Added   []int // added lines still present
 	Removed []patch.Removal
+	// Reformatted: added lines that only changed in whitespace
+	Reformatted []int
 }
 
 // ForFile maps the edits of one file (oldest first) to the file as it is
@@ -68,6 +71,7 @@ func ForFile(edits []model.Edit, totalLines int) []Change {
 		}
 		c.Touched = mapAll(touched)
 		c.Added = mapAll(patch.Added(e.Patch))
+		c.Reformatted = mapAll(patch.Reformatted(e.Patch))
 		for _, rm := range patch.Removals(e.Patch) {
 			at, _ := forward(later, rm.At)
 			if totalLines > 0 && at > totalLines {
@@ -215,13 +219,33 @@ func Gaps(f *File, anns []model.Annotation) []Gap {
 			open = append(open, l)
 		}
 	}
+	runs := patch.Merge(dedupe(open), len(f.Lines))
+	if len(runs) == 0 {
+		return nil
+	}
+	enclosing := anchor.Encloser(f.Path, f.Lines)
 	var out []Gap
-	for _, r := range patch.Merge(dedupe(open), len(f.Lines)) {
-		g := Gap{File: f.Path, Range: r}
-		if d, ok := anchor.Enclosing(f.Path, f.Lines, r.StartLine); ok {
-			g.Symbol = d.Name
+	for _, r := range runs {
+		// One gap per enclosing declaration: an import and the function
+		// below it are reported apart.
+		prev := ""
+		for l := r.StartLine; l <= r.EndLine; l++ {
+			d, ok := enclosing(l)
+			key := ""
+			if ok {
+				key = fmt.Sprintf("%s@%d", d.Name, d.Range.StartLine)
+			}
+			if l > r.StartLine && key == prev {
+				out[len(out)-1].Range.EndLine = l
+				continue
+			}
+			g := Gap{File: f.Path, Range: model.Range{StartLine: l, EndLine: l}}
+			if ok {
+				g.Symbol = d.Full()
+			}
+			out = append(out, g)
+			prev = key
 		}
-		out = append(out, g)
 	}
 	return out
 }

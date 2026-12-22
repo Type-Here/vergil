@@ -43,5 +43,6 @@
   "command.importTour": "Import a CodeTour Tour as a Flow",
   "command.exportTrace": "Export the Flow to CodeTour",
   "command.traceStep": "Go to Flow Step",
-  "command.openTrace": "Open Flow"
+  "command.openTrace": "Open Flow",
+  "command.explanations": "Choose which changes the agent explains"
 }

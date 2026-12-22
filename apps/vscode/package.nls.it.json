@@ -43,5 +43,6 @@
   "command.importTour": "Importa un tour CodeTour come flusso",
   "command.exportTrace": "Esporta il flusso in CodeTour",
   "command.traceStep": "Vai al passo del flusso",
-  "command.openTrace": "Apri flusso"
+  "command.openTrace": "Apri flusso",
+  "command.explanations": "Scegli quali modifiche spiega l'agente"
 }

@@ -8,3 +8,8 @@ const enabled = false
 func Parse(path, text string) (Outline, bool) {
 	return Outline{}, false
 }
+
+// Trivia always fails without cgo.
+func Trivia(path, text string) (map[int]bool, bool) {
+	return nil, false
+}

@@ -158,3 +158,38 @@ func Merge(lines []int, total int) []model.Range {
 	}
 	return out
 }
+
+// Reformatted returns the lines of the new file that only changed in
+// whitespace: within a run of removed lines followed by a run of added
+// lines, the i-th added line equals the i-th removed one once spaces are
+// ignored.
+func Reformatted(hunks []model.Hunk) []int {
+	var out []int
+	var gone []string
+	pairing := false
+	walk(hunks, func(k lineKind, _, n int, text string) {
+		switch k {
+		case removed:
+			if pairing { // a new run of removals
+				gone, pairing = nil, false
+			}
+			gone = append(gone, squash(text[1:]))
+		case added:
+			pairing = true
+			if len(gone) > 0 {
+				if squash(text[1:]) == gone[0] {
+					out = append(out, n)
+				}
+				gone = gone[1:]
+			}
+		case context:
+			gone, pairing = nil, false
+		}
+	})
+	return out
+}
+
+// squash drops every whitespace character.
+func squash(s string) string {
+	return strings.Join(strings.Fields(s), "")
+}

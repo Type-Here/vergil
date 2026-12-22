@@ -71,6 +71,8 @@ export interface Annotation {
   /** Generated on demand by the detail model; absent until then. */
   summary?: string;
   why?: string;
+  /** Why `why` is empty: Vergil recorded the change itself. */
+  skipped?: Skipped;
   related?: Related[];
   language?: string;
   lineByLine?: LineNote[] | null;
@@ -81,6 +83,11 @@ export interface Annotation {
   /** The correction the user asked for, with status "changes". */
   feedback?: string;
 }
+
+export type Skipped = "trivial" | "agent" | "off" | "ignored";
+
+/** Which changes the agent explains (setting "explanations"). */
+export type ExplanationLevel = "always" | "essential" | "off";
 
 export interface Resolved {
   id: string;
@@ -118,6 +125,7 @@ export interface SetupStatus {
   version: string;
   root: string;
   language: SetupSetting;
+  explanations: SetupSetting;
   detailProvider: SetupSetting;
   detailModel: SetupSetting;
   userFile: string;

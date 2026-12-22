@@ -244,3 +244,20 @@ func TestAnswerQuiz(t *testing.T) {
 		t.Fatalf("%+v", a.Quizzes[0])
 	}
 }
+
+func TestExplanationsSet(t *testing.T) {
+	testenv.Home(t)
+	st, _ := store.New(t.TempDir())
+	call := func(params string) string {
+		var out bytes.Buffer
+		(&Handler{Store: st}).Serve(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"explanations/set","params":`+params+"}\n"), &out)
+		return out.String()
+	}
+	if got := call(`{"level":"sometimes"}`); !strings.Contains(got, "invalid params") {
+		t.Fatal(got)
+	}
+	call(`{"level":"essential"}`)
+	if c, src, _ := config.Explain(st.Root); c.Level() != config.ExplainEssential || src.Of("explanations") != config.SourceProject {
+		t.Fatalf("%+v", c)
+	}
+}

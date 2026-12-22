@@ -56,6 +56,15 @@ describe("markdown", () => {
     expect(md).not.toContain("undefined");
   });
 
+  test("says why a block recorded by Vergil has no why", () => {
+    const { summary: _, ...a } = { ...ann("ann_01", "s"), why: "", skipped: "trivial" as const };
+    const md = explanationMarkdown(a, { state: "aligned", range: { startLine: 1, endLine: 1 } });
+    expect(md).toContain("$(info) Obvious change \\(import, comment or spacing\\)");
+    expect(md).not.toContain("WHY");
+    const off = explanationMarkdown({ ...a, skipped: "off" }, { state: "aligned", range: { startLine: 1, endLine: 1 } });
+    expect(off).toContain("Explanations are off");
+  });
+
   test("warns when the code or the detail changed, translated", () => {
     const it: T = (m, ...args) => fmt(({ "Regenerate": "Rigenera", "lines {0}-{1}": "righe {0}-{1}" } as Record<string, string>)[m] ?? m, ...args);
     const a: Annotation = { ...ann("ann_01", "s", "approved"), detail: { generatedAt: "", model: "m", contentHash: "" } };
@@ -153,6 +162,7 @@ describe("setup", () => {
   const status = (over: Partial<import("./types").SetupStatus> = {}): import("./types").SetupStatus => ({
     version: "0.1.0", root: "/p", userFile: "/u.json", projectFile: "/p/.vergil/config.json",
     language: { value: "", source: "default" },
+    explanations: { value: "always", source: "default" },
     detailProvider: { value: "claude", source: "default" },
     detailModel: { value: "haiku", source: "default" },
     agents: [
@@ -168,7 +178,10 @@ describe("setup", () => {
     expect(v.agents[0]).toMatchObject({ value: "not connected", action: { message: { type: "connect", agent: "claude" } } });
     expect(v.agents[1]).toMatchObject({ value: "not installed", state: "off" });
     expect(v.settings[0]).toMatchObject({ value: "the language you write to the agent in", note: "default" });
-    expect(v.settings[1]).toMatchObject({ value: "claude \u00b7 haiku", action: { message: { type: "testDetail" } } });
+    expect(v.settings[1]).toMatchObject({ label: "Explanations", value: "every change", action: { message: { type: "explanations" } } });
+    expect(v.settings[2]).toMatchObject({ value: "claude \u00b7 haiku", action: { message: { type: "testDetail" } } });
+    const essential = setupView(status({ explanations: { value: "essential", source: "project file" } }), fmt);
+    expect(essential.settings[1]).toMatchObject({ value: "only what is not obvious", note: "project file" });
   });
 
   test("connected: closed; Codex approval and test results", () => {
@@ -288,12 +301,12 @@ describe("export and sharing", () => {
   test("a request as Markdown, by file", () => {
     const a = (id: string, file: string, symbol: string, kind: Annotation["kind"], why: string) =>
       ({ ...ann(id, "s", id === "ann_11" ? "approved" : "pending"), summary: id === "ann_11" ? "Does x." : undefined, kind, why, anchor: { file, symbol, range: { startLine: 3, endLine: 9 } } }) as Annotation;
-    const [s] = groupSessions([a("ann_11", "src/a.ts", "A.f", "added", "Needed\nfor X."), a("ann_12", "src/b.ts", "", "modified", "Import."), a("ann_13", "src/a.ts", "old", "removed", "Unused.")],
+    const [s] = groupSessions([a("ann_11", "src/a.ts", "A.f", "added", "Needed\nfor X."), { ...a("ann_12", "src/b.ts", "", "modified", ""), skipped: "trivial" }, a("ann_13", "src/a.ts", "old", "removed", "Unused.")],
       [{ id: "s", sessionId: "s", text: "Add X", timestamp: "" }]);
     const md = requestMarkdown(s!, (x) => x.anchor.range, fmt);
     expect(md).toBe(
       "## Add X\n\n3 changes in 2 files \u00b7 1 approved\n\n### `src/a.ts`\n\n- **`A.f`** (added \u00b7 lines 3-9): Needed for X.\n  What it does: Does x.\n- **`old`** (removed): Unused.\n\n" +
-        "### `src/b.ts`\n\n- **(top level)** (modified \u00b7 lines 3-9): Import.\n",
+        "### `src/b.ts`\n\n- **(top level)** (modified \u00b7 lines 3-9) \u2014 _Obvious change (import, comment or spacing): no explanation asked._\n",
     );
   });
 

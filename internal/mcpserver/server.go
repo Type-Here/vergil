@@ -9,11 +9,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/Type-Here/vergil/internal/anchor"
 	"github.com/Type-Here/vergil/internal/changes"
 	"github.com/Type-Here/vergil/internal/config"
-	"github.com/Type-Here/vergil/internal/model"
-	"github.com/Type-Here/vergil/internal/patch"
+	"github.com/Type-Here/vergil/internal/explain"
 	"github.com/Type-Here/vergil/internal/store"
 	"github.com/Type-Here/vergil/internal/trace"
 )
@@ -40,197 +38,6 @@ type Server struct {
 	Language string // language the why is requested in; empty: the user's
 }
 
-// resolved is a block turned into one or more annotations.
-type resolved struct {
-	ann  model.Annotation
-	note string // non-fatal remark for the model
-}
-
-type call struct {
-	s        *Server
-	now      time.Time
-	turn     changes.Turn
-	files    map[string]*changes.File
-	taken    map[string][]model.Range // ranges claimed by named blocks, per file
-	existing []model.Annotation
-}
-
-func (c *call) file(rel string) (*changes.File, error) {
-	if f, ok := c.files[rel]; ok {
-		return f, nil
-	}
-	return nil, fmt.Errorf("no recorded edit of %s in this turn; annotate only files you changed with Edit or Write", rel)
-}
-
-func (c *call) newAnnotation(rel, symbol, why string, kind model.Kind, r model.Range, f *changes.File) model.Annotation {
-	a := model.Annotation{
-		ID: store.NewID("ann_"), CreatedAt: c.now.UTC(), SessionID: c.turn.SessionID, PromptID: c.turn.PromptID, Kind: kind,
-		Why: why, Status: model.StatusPending, Language: c.s.Language,
-		Anchor: model.Anchor{File: rel, Symbol: symbol, Range: r},
-	}
-	if kind != model.KindRemoved {
-		anchor.Fill(&a.Anchor, strings.Join(f.Lines, "\n"))
-	}
-	if symbol != "" && kind != model.KindRemoved {
-		r = anchor.WithLead(f.Lines, r) // an edit of its doc comment counts
-	}
-	for _, ch := range f.Changes {
-		if overlapsAny(ch.Touched, r) {
-			a.EditIDs = append(a.EditIDs, ch.Edit.ID)
-		}
-	}
-	if n := len(a.EditIDs); n > 0 {
-		a.EditID = a.EditIDs[n-1]
-	}
-	return a
-}
-
-func overlapsAny(lines []int, r model.Range) bool {
-	for _, l := range lines {
-		if r.StartLine <= l && l <= r.EndLine {
-			return true
-		}
-	}
-	return false
-}
-
-// named resolves a block that names a symbol: present in the file now
-// (added or modified), or found among the lines the turn removed.
-func (c *call) named(rel string, f *changes.File, b BlockInput) (resolved, error) {
-	var touched, added []int
-	for _, ch := range f.Changes {
-		touched = append(touched, ch.Touched...)
-		added = append(added, ch.Added...)
-	}
-	prefer := patch.Merge(touched, len(f.Lines))
-	if d, ok := anchor.FindDecl(rel, f.Lines, b.Symbol, prefer); ok && f.Exists {
-		kind := model.KindModified
-		if contains(added, d.Range.StartLine) && !c.removedDecl(f, b.Symbol) {
-			kind = model.KindAdded
-		}
-		res := resolved{ann: c.newAnnotation(rel, b.Symbol, b.Why, kind, d.Range, f)}
-		if len(res.ann.EditIDs) == 0 {
-			res.note = fmt.Sprintf("%s in %s has no recorded change in this turn; saved anyway, check the symbol name", b.Symbol, rel)
-		}
-		c.taken[rel] = append(c.taken[rel], anchor.WithLead(f.Lines, d.Range))
-		return res, nil
-	}
-	for i := len(f.Changes) - 1; i >= 0; i-- {
-		ch := f.Changes[i]
-		for _, rm := range ch.Removed {
-			if d, ok := anchor.FindDecl(rel, rm.Lines, b.Symbol, nil); ok {
-				r := model.Range{StartLine: rm.At, EndLine: rm.At}
-				a := c.newAnnotation(rel, b.Symbol, b.Why, model.KindRemoved, r, f)
-				a.Anchor.Snippet = anchor.Snippet(rm.Lines[d.Range.StartLine-1 : d.Range.EndLine])
-				if !containsStr(a.EditIDs, ch.Edit.ID) {
-					a.EditIDs = append(a.EditIDs, ch.Edit.ID)
-					a.EditID = ch.Edit.ID
-				}
-				c.taken[rel] = append(c.taken[rel], r)
-				return resolved{ann: a}, nil
-			}
-		}
-	}
-	return resolved{}, fmt.Errorf("symbol %q is not declared in %s and was not removed in this turn; use the name as declared (e.g. Class.method), or leave symbol empty for changes outside any declaration", b.Symbol, rel)
-}
-
-// removedDecl reports whether the turn removed a declaration with the same
-// name: the symbol was rewritten or moved rather than added.
-func (c *call) removedDecl(f *changes.File, symbol string) bool {
-	for _, ch := range f.Changes {
-		for _, rm := range ch.Removed {
-			if _, ok := anchor.FindDecl(f.Path, rm.Lines, symbol, nil); ok {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// unnamed resolves a block without symbol: every changed run of lines of the
-// file that neither an earlier annotation nor a named block of this call
-// explains.
-func (c *call) unnamed(rel string, f *changes.File, b BlockInput) ([]resolved, error) {
-	var added []int
-	for _, ch := range f.Changes {
-		added = append(added, ch.Added...)
-	}
-	var free []int
-	for _, g := range changes.Gaps(f, c.existing) {
-	lines:
-		for l := g.Range.StartLine; l <= g.Range.EndLine; l++ {
-			if strings.TrimSpace(f.Lines[l-1]) == "" {
-				continue
-			}
-			for _, r := range c.taken[rel] {
-				if r.StartLine <= l && l <= r.EndLine {
-					continue lines
-				}
-			}
-			free = append(free, l)
-		}
-	}
-	var out []resolved
-	for _, r := range patch.Merge(free, len(f.Lines)) {
-		kind := model.KindAdded
-		for l := r.StartLine; l <= r.EndLine; l++ {
-			if strings.TrimSpace(f.Lines[l-1]) != "" && !contains(added, l) {
-				kind = model.KindModified
-				break
-			}
-		}
-		out = append(out, resolved{ann: c.newAnnotation(rel, "", b.Why, kind, r, f)})
-		c.taken[rel] = append(c.taken[rel], r)
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("every change in %s is already explained; drop this block or name its symbol", rel)
-	}
-	return out, nil
-}
-
-func contains(ls []int, x int) bool {
-	for _, l := range ls {
-		if l == x {
-			return true
-		}
-	}
-	return false
-}
-
-func containsStr(ls []string, x string) bool {
-	for _, l := range ls {
-		if l == x {
-			return true
-		}
-	}
-	return false
-}
-
-// reuse keeps the id of an earlier annotation of the same symbol and edits,
-// so annotating again (e.g. after a Stop reminder) replaces instead of
-// duplicating.
-func reuse(a *model.Annotation, existing []model.Annotation) {
-	for i := len(existing) - 1; i >= 0; i-- {
-		e := existing[i]
-		if e.Anchor.File != a.Anchor.File || e.Anchor.Symbol != a.Anchor.Symbol || e.SessionID != a.SessionID {
-			continue
-		}
-		if a.Anchor.Symbol == "" && !e.Anchor.Range.Overlaps(a.Anchor.Range) {
-			continue
-		}
-		if e.Status == model.StatusChanges { // the correction the user asked for
-			a.ID = e.ID
-			return
-		}
-		for _, id := range e.EditIDs {
-			if containsStr(a.EditIDs, id) {
-				a.ID = e.ID
-				return
-			}
-		}
-	}
-}
-
 // Annotate resolves and stores the explanations of one turn.
 func (s *Server) Annotate(ctx context.Context, req *mcp.CallToolRequest, in AnnotateInput) (*mcp.CallToolResult, any, error) {
 	if len(in.Blocks) == 0 {
@@ -245,66 +52,15 @@ func (s *Server) Annotate(ctx context.Context, req *mcp.CallToolRequest, in Anno
 	if !ok {
 		return nil, nil, fmt.Errorf("no recorded edit in the last %s; annotate right after editing code with Edit or Write", changes.Window)
 	}
-	existing, _ := s.Store.Annotations()
-	c := &call{s: s, now: now, turn: turn, files: changes.Load(s.Store, edits, turn, now), taken: map[string][]model.Range{}, existing: existing}
-
-	var saved []resolved
-	var problems []string
-	fail := func(i int, b BlockInput, err error) {
-		problems = append(problems, fmt.Sprintf("- block %d (%s %s): %v", i+1, b.File, b.Symbol, err))
+	blocks := make([]explain.Block, len(in.Blocks))
+	for i, b := range in.Blocks {
+		blocks[i] = explain.Block{File: b.File, Symbol: b.Symbol, Why: b.Why}
 	}
-	// Named blocks first, so unnamed ones get only the lines left over.
-	for pass := 0; pass < 2; pass++ {
-		for i, b := range in.Blocks {
-			b.Symbol, b.Why = strings.TrimSpace(b.Symbol), strings.TrimSpace(b.Why)
-			if (b.Symbol == "") != (pass == 1) {
-				continue
-			}
-			rel := s.Store.Rel(b.File)
-			switch {
-			case strings.TrimSpace(b.File) == "":
-				fail(i, b, fmt.Errorf("file is required"))
-				continue
-			case !store.Inside(rel):
-				fail(i, b, fmt.Errorf("file is outside the project"))
-				continue
-			case b.Why == "":
-				fail(i, b, fmt.Errorf("why is required"))
-				continue
-			}
-			f, err := c.file(rel)
-			if err != nil {
-				fail(i, b, err)
-				continue
-			}
-			if pass == 0 {
-				r, err := c.named(rel, f, b)
-				if err != nil {
-					fail(i, b, err)
-					continue
-				}
-				saved = append(saved, r)
-			} else {
-				rs, err := c.unnamed(rel, f, b)
-				if err != nil {
-					fail(i, b, err)
-					continue
-				}
-				saved = append(saved, rs...)
-			}
-		}
+	res, err := explain.Record(s.Store, explain.Options{Now: now, Turn: turn, Language: s.Language, RequireWhy: true}, blocks)
+	if err != nil {
+		return nil, nil, err
 	}
-
-	var notes []string
-	for _, r := range saved {
-		reuse(&r.ann, existing)
-		if err := s.Store.SaveAnnotation(r.ann); err != nil {
-			return nil, nil, fmt.Errorf("could not save annotation: %w", err)
-		}
-		if r.note != "" {
-			notes = append(notes, "- "+r.note)
-		}
-	}
+	saved, notes, problems := res.Saved, res.Notes, res.Problems
 	var msg strings.Builder
 	fmt.Fprintf(&msg, "Saved %d explanation(s).", len(saved))
 	if len(notes) > 0 {
@@ -367,6 +123,7 @@ func Instructions(language string) string {
 	return "Vergil shows the user why each code change was made, next to the code in their IDE. " +
 		"In every turn where you edit code, call annotate once, after your last edit and before your final reply. " +
 		"Write every why in " + lang + ". " +
+		"If a message from Vergil sets an explanation level (essential or off), follow it: it can change from one turn to the next. " +
 		"When the user asks for a guided flow (/vergil:trace), explore the code, then call trace once with the whole flow, in the same language."
 }
 

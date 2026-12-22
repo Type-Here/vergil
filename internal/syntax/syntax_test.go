@@ -190,3 +190,31 @@ func TestCalls(t *testing.T) {
 		}
 	}
 }
+
+func TestTrivia(t *testing.T) {
+	cases := []struct {
+		path, src string
+		want      []int
+	}{
+		{"a.go", "package a\n\nimport (\n\t\"fmt\"\n)\n\n// Doc.\nfunc f() { fmt.Println() } // tail\n", []int{1, 3, 4, 5, 7}},
+		{"a.ts", "import { x } from \"./x\";\n/* a\n * b */\nconst y = x; // c\n", []int{1, 2, 3}},
+		{"a.py", "from os import path\nimport sys\n# note\nx = 1\n", []int{1, 2, 3}},
+		{"a.rs", "use std::io;\n/// doc\nfn f() {}\n", []int{1, 2}},
+		{"a.cs", "using System;\nclass A {}\n", []int{1}},
+	}
+	for _, c := range cases {
+		got, ok := Trivia(c.path, c.src)
+		if !ok {
+			t.Fatalf("%s: not supported", c.path)
+		}
+		var lines []int
+		for l := 1; l <= strings.Count(c.src, "\n")+1; l++ {
+			if got[l] {
+				lines = append(lines, l)
+			}
+		}
+		if fmt.Sprint(lines) != fmt.Sprint(c.want) {
+			t.Errorf("%s: got %v want %v", c.path, lines, c.want)
+		}
+	}
+}

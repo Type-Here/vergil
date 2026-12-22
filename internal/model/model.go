@@ -50,6 +50,14 @@ func (s Status) Valid() bool {
 	return s == StatusPending || s == StatusRead || s == StatusApproved || s == StatusChanges
 }
 
+// Reasons an annotation has no why: Vergil recorded the change itself.
+const (
+	SkippedTrivial = "trivial" // imports, comments, whitespace: never asked
+	SkippedAgent   = "agent"   // the agent judged it not worth explaining
+	SkippedOff     = "off"     // explanations are turned off
+	SkippedIgnored = "ignored" // the agent did not explain it when reminded
+)
+
 // Related points to another symbol connected to the annotated code.
 type Related struct {
 	Symbol   string `json:"symbol"`
@@ -101,16 +109,19 @@ type Quiz struct {
 // symbol and the why through the annotate MCP tool; the backend computes the
 // anchor, the kind and the edits it covers.
 type Annotation struct {
-	ID         string      `json:"id"`
-	CreatedAt  time.Time   `json:"createdAt"`
-	SessionID  string      `json:"sessionId,omitempty"`
-	PromptID   string      `json:"promptId,omitempty"` // user request the explained change belongs to
-	EditID     string      `json:"editId,omitempty"`   // newest edit explained (kept for older readers)
-	EditIDs    []string    `json:"editIds,omitempty"`  // every recorded edit this explanation covers
-	Anchor     Anchor      `json:"anchor"`
-	Kind       Kind        `json:"kind"`
-	Summary    string      `json:"summary,omitempty"` // generated on demand by the detail model
-	Why        string      `json:"why,omitempty"`
+	ID        string    `json:"id"`
+	CreatedAt time.Time `json:"createdAt"`
+	SessionID string    `json:"sessionId,omitempty"`
+	PromptID  string    `json:"promptId,omitempty"` // user request the explained change belongs to
+	EditID    string    `json:"editId,omitempty"`   // newest edit explained (kept for older readers)
+	EditIDs   []string  `json:"editIds,omitempty"`  // every recorded edit this explanation covers
+	Anchor    Anchor    `json:"anchor"`
+	Kind      Kind      `json:"kind"`
+	Summary   string    `json:"summary,omitempty"` // generated on demand by the detail model
+	Why       string    `json:"why,omitempty"`
+	// Skipped tells why Why is empty: Vergil recorded the change itself
+	// (SkippedTrivial, SkippedAgent, SkippedOff, SkippedIgnored).
+	Skipped    string      `json:"skipped,omitempty"`
 	Related    []Related   `json:"related,omitempty"`
 	Language   string      `json:"language,omitempty"` // language the why was requested in
 	LineByLine []LineNote  `json:"lineByLine"`

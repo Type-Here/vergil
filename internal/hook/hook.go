@@ -13,6 +13,8 @@ import (
 	"github.com/Type-Here/vergil/internal/anchor"
 	"github.com/Type-Here/vergil/internal/changes"
 	"github.com/Type-Here/vergil/internal/codexpatch"
+	"github.com/Type-Here/vergil/internal/config"
+	"github.com/Type-Here/vergil/internal/explain"
 	"github.com/Type-Here/vergil/internal/model"
 	"github.com/Type-Here/vergil/internal/patch"
 	"github.com/Type-Here/vergil/internal/shelledit"
@@ -269,7 +271,24 @@ func UserPromptSubmit(r io.Reader, w io.Writer) error {
 		}
 		return addContext(w, "UserPromptSubmit", context)
 	}
+	cfg, _ := config.Load(s.Root)
+	if text := LevelInstructions(cfg.Level()); text != "" {
+		return addContext(w, "UserPromptSubmit", text)
+	}
 	return nil
+}
+
+// LevelInstructions tells the agent, each turn, which changes to explain
+// when the level is not the default one.
+func LevelInstructions(level string) string {
+	switch level {
+	case config.ExplainEssential:
+		return "Vergil explanation level: essential. Call annotate only for changes that are not obvious: logic, a design choice, an edge case. " +
+			"Skip renames, constants, simple calls, imports and comments: Vergil records them without a why. If nothing deserves a why, do not call annotate."
+	case config.ExplainOff:
+		return "Vergil explanation level: off. Do not call annotate unless the user asks for an explanation: Vergil records the changes without a why."
+	}
+	return ""
 }
 
 // StopDecision is written to stdout to keep Claude working.
@@ -279,7 +298,9 @@ type StopDecision struct {
 }
 
 // Stop asks Claude, once per stop, to explain the changes of the current
-// turn that no annotation covers.
+// turn that no annotation covers, as the explanation level requires. What
+// is left unexplained when it lets Claude stop, Vergil records itself as
+// annotations without a why, so the IDE still lists every change.
 func Stop(r io.Reader, w io.Writer) error {
 	var p Payload
 	if err := json.NewDecoder(r).Decode(&p); err != nil {
@@ -289,18 +310,29 @@ func Stop(r io.Reader, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if !p.StopHookActive && os.Getenv("VERGIL_STOP_REMINDER") != "0" {
-		gaps, err := turnGaps(p, s)
-		if err != nil {
-			return err
+	stepOn := step.Active(s, time.Now())
+	cfg, _ := config.Load(s.Root)
+	level := cfg.Level()
+	if stepOn { // the step gate needs every change explained
+		level = config.ExplainAlways
+	}
+	st, err := loadTurn(p, s)
+	if err != nil {
+		return err
+	}
+	if len(st.gaps) > 0 {
+		if !p.StopHookActive && os.Getenv("VERGIL_STOP_REMINDER") != "0" {
+			if ask := st.toAsk(level, s); len(ask) > 0 {
+				return json.NewEncoder(w).Encode(StopDecision{Decision: "block", Reason: StopReason(ask, level)})
+			}
 		}
-		if len(gaps) > 0 {
-			return json.NewEncoder(w).Encode(StopDecision{Decision: "block", Reason: StopReason(gaps)})
+		if err := st.recordUnexplained(s, level, cfg.Language); err != nil {
+			return err
 		}
 	}
 	// Step mode, for an agent that skipped the wait after annotate: its last
 	// change needs an answer too.
-	if !step.Active(s, time.Now()) {
+	if !stepOn {
 		return nil
 	}
 	reply, err := step.NewWaiter(s).Wait(context.Background(), p.turn())
@@ -310,39 +342,115 @@ func Stop(r io.Reader, w io.Writer) error {
 	return json.NewEncoder(w).Encode(StopDecision{Decision: "block", Reason: reply.Message()})
 }
 
+// turnState is what the turn changed and what no annotation explains yet.
+type turnState struct {
+	turn  changes.Turn
+	files map[string]*changes.File
+	anns  []model.Annotation
+	gaps  []changes.Gap
+}
+
+// toAsk returns the gaps the agent must explain before stopping.
+func (t turnState) toAsk(level string, s *store.Store) []changes.Gap {
+	switch level {
+	case config.ExplainOff:
+		return nil
+	case config.ExplainEssential:
+		if t.agentAnnotated() { // it judged the rest not worth a why
+			return nil
+		}
+		var out []changes.Gap
+		for _, g := range t.gaps {
+			if !changes.Obvious(t.files[g.File], g) {
+				out = append(out, g)
+			}
+		}
+		return out
+	}
+	return t.gaps
+}
+
+// agentAnnotated reports whether the agent called annotate in the turn.
+func (t turnState) agentAnnotated() bool {
+	for _, a := range t.anns {
+		if a.Skipped == "" && a.SessionID == t.turn.SessionID && (t.turn.PromptID == "" || a.PromptID == t.turn.PromptID) {
+			return true
+		}
+	}
+	return false
+}
+
+// recordUnexplained saves every gap as an annotation without a why.
+func (t turnState) recordUnexplained(s *store.Store, level, language string) error {
+	var blocks []explain.Block
+	named := map[string]bool{}
+	for _, g := range t.gaps {
+		reason := model.SkippedIgnored
+		switch {
+		case level == config.ExplainOff:
+			reason = model.SkippedOff
+		case changes.Obvious(t.files[g.File], g):
+			reason = model.SkippedTrivial
+		case level == config.ExplainEssential:
+			reason = model.SkippedAgent
+		}
+		// Obvious lines keep their own range: naming the enclosing function
+		// would mark all of it as trivial.
+		if g.Symbol != "" && reason != model.SkippedTrivial {
+			if key := g.File + "\x00" + g.Symbol; !named[key] {
+				named[key] = true
+				blocks = append(blocks, explain.Block{File: g.File, Symbol: g.Symbol, Skipped: reason})
+			}
+			continue
+		}
+		blocks = append(blocks, explain.Block{File: g.File, Lines: []model.Range{g.Range}, Skipped: reason})
+	}
+	_, err := explain.Record(s, explain.Options{Now: time.Now(), Turn: t.turn, Language: language, Fallback: true}, blocks)
+	return err
+}
+
 func (p Payload) turn() changes.Turn {
 	return changes.Turn{SessionID: p.SessionID, PromptID: p.Turn()}
 }
 
 // turnGaps returns the changes of the payload's turn without explanation.
 func turnGaps(p Payload, s *store.Store) ([]changes.Gap, error) {
+	t, err := loadTurn(p, s)
+	return t.gaps, err
+}
+
+// loadTurn reads the payload's turn: its files, changes and gaps.
+func loadTurn(p Payload, s *store.Store) (turnState, error) {
 	edits, err := s.Edits()
 	if err != nil {
-		return nil, err
+		return turnState{}, err
 	}
 	anns, err := s.Annotations()
 	if err != nil {
-		return nil, err
+		return turnState{}, err
 	}
 	turn := p.turn()
 	if turn.PromptID == "" { // older Claude Code: fall back to the newest edit's turn
 		var ok bool
 		if turn, ok = changes.SessionTurn(edits, p.SessionID); !ok {
-			return nil, nil
+			return turnState{}, nil
 		}
 	}
-	files := changes.Load(s, edits, turn, time.Now())
-	var gaps []changes.Gap
-	for _, path := range changes.Paths(files) {
-		gaps = append(gaps, changes.Gaps(files[path], anns)...)
+	t := turnState{turn: turn, files: changes.Load(s, edits, turn, time.Now()), anns: anns}
+	for _, path := range changes.Paths(t.files) {
+		t.gaps = append(t.gaps, changes.Gaps(t.files[path], anns)...)
 	}
-	return gaps, nil
+	return t, nil
 }
 
 // StopReason lists the unexplained changes and asks for one annotate call.
-func StopReason(gaps []changes.Gap) string {
+func StopReason(gaps []changes.Gap, level string) string {
 	var b strings.Builder
-	b.WriteString("Vergil: these changes have no explanation yet. Call the annotate tool once, with one block (file, symbol, why) per function, method or type below, then finish:\n")
+	if level == config.ExplainEssential {
+		b.WriteString("Vergil: these changes have no explanation yet. Call the annotate tool once, with one block (file, symbol, why) for each function, method or type below whose change is not obvious (logic, a choice, an edge case), then finish. Skip the obvious ones: Vergil records them without a why. If none deserves a why, just finish:\n")
+	} else {
+		b.WriteString("Vergil: these changes have no explanation yet. Call the annotate tool once, with one block (file, symbol, why) per function, method or type below, then finish:\n")
+	}
 	for _, g := range gaps {
 		fmt.Fprintf(&b, "- %s lines %d-%d", g.File, g.Range.StartLine, g.Range.EndLine)
 		if g.Symbol != "" {

@@ -181,5 +181,22 @@
   "Vergil: could not export the flow ({0})": "Vergil: impossibile esportare il flusso ({0})",
   "Vergil: could not import {0} ({1})": "Vergil: impossibile importare {0} ({1})",
   "branch: {0}": "ramo: {0}",
-  "Vergil \u00b7 flow, step {0} of {1}": "Vergil \u00b7 flusso, passo {0} di {1}"
+  "Vergil \u00b7 flow, step {0} of {1}": "Vergil \u00b7 flusso, passo {0} di {1}",
+  "Obvious change (import, comment or spacing): no explanation asked.": "Modifica ovvia (import, commento o spaziatura): nessuna spiegazione chiesta.",
+  "The agent judged this change obvious and did not explain it.": "L'agente ha giudicato ovvia questa modifica e non l'ha spiegata.",
+  "Explanations are off: the agent did not explain this change.": "Spiegazioni disattivate: l'agente non ha spiegato questa modifica.",
+  "The agent did not explain this change.": "L'agente non ha spiegato questa modifica.",
+  "every change": "ogni modifica",
+  "only what is not obvious": "solo ci\u00f2 che non \u00e8 ovvio",
+  "never": "mai",
+  "Explanations": "Spiegazioni",
+  "Change": "Cambia",
+  "The agent explains every change, imports included.": "L'agente spiega ogni modifica, import compresi.",
+  "Vergil skips imports, comments and spacing; the agent skips what it judges obvious. Fewer tokens.": "Vergil salta import, commenti e spaziature; l'agente salta ci\u00f2 che giudica ovvio. Meno token.",
+  "No explanations: you still see every changed block, with line by line on demand.": "Nessuna spiegazione: vedi comunque ogni blocco cambiato, con il riga per riga su richiesta.",
+  "current": "attuale",
+  "Vergil: which changes should the agent explain?": "Vergil: quali modifiche deve spiegare l'agente?",
+  "Vergil: could not change the explanation level ({0})": "Vergil: impossibile cambiare il livello delle spiegazioni ({0})",
+  "Vergil: the explanation level is also set in the environment, which takes precedence.": "Vergil: il livello delle spiegazioni \u00e8 impostato anche nell'ambiente, che ha la precedenza.",
+  "Vergil: change to review": "Vergil: modifica da rivedere"
 }

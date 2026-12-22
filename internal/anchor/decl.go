@@ -90,6 +90,17 @@ func SplitSymbol(symbol string) (parent, name string) {
 type Decl struct {
 	Name  string
 	Range model.Range
+	// Qualified is the name with its innermost parent (Order.total), when
+	// the parser found one; empty otherwise.
+	Qualified string
+}
+
+// Full returns the qualified name when known, the bare name otherwise.
+func (d Decl) Full() string {
+	if d.Qualified != "" {
+		return d.Qualified
+	}
+	return d.Name
 }
 
 // declAt returns the declaration starting on 1-based line n, if any.
@@ -215,18 +226,26 @@ func findDeclHeuristic(lines []string, symbol string, prefer []model.Range) (Dec
 // Enclosing returns the innermost declaration whose block contains line,
 // with the parser when the language has a bundled grammar.
 func Enclosing(path string, lines []string, line int) (Decl, bool) {
+	return Encloser(path, lines)(line)
+}
+
+// Encloser parses the file once and returns a function that gives the
+// innermost declaration around a line, like Enclosing.
+func Encloser(path string, lines []string) func(line int) (Decl, bool) {
 	if o, ok := syntax.Parse(path, strings.Join(lines, "\n")); ok && !o.HasError {
-		var best Decl
-		found := false
-		for _, d := range o.Decls {
-			if d.Range.StartLine <= line && line <= d.Range.EndLine &&
-				(!found || d.Range.EndLine-d.Range.StartLine <= best.Range.EndLine-best.Range.StartLine) {
-				best, found = Decl{Name: d.Name, Range: d.Range}, true
+		return func(line int) (Decl, bool) {
+			var best Decl
+			found := false
+			for _, d := range o.Decls {
+				if d.Range.StartLine <= line && line <= d.Range.EndLine &&
+					(!found || d.Range.EndLine-d.Range.StartLine <= best.Range.EndLine-best.Range.StartLine) {
+					best, found = Decl{Name: d.Name, Range: d.Range, Qualified: d.Qualified()}, true
+				}
 			}
+			return best, found
 		}
-		return best, found
 	}
-	return enclosingHeuristic(lines, line)
+	return func(line int) (Decl, bool) { return enclosingHeuristic(lines, line) }
 }
 
 func enclosingHeuristic(lines []string, line int) (Decl, bool) {

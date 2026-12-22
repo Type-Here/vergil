@@ -35,6 +35,7 @@
       { "command": "vergil.connect", "title": "%command.connect%", "category": "Vergil", "icon": "$(plug)" },
       { "command": "vergil.exportRequest", "title": "%command.exportRequest%", "category": "Vergil", "icon": "$(markdown)" },
       { "command": "vergil.quiz", "title": "%command.quiz%", "category": "Vergil", "icon": "$(mortar-board)" },
+      { "command": "vergil.explanations", "title": "%command.explanations%", "category": "Vergil" },
       { "command": "vergil.toggleStepMode", "title": "%command.toggleStepMode%", "category": "Vergil", "icon": "$(debug-pause)" },
       { "command": "vergil.requestChanges", "title": "%command.requestChanges%", "category": "Vergil", "icon": "$(comment)" },
       { "command": "vergil.newTrace", "title": "%command.newTrace%", "category": "Vergil", "icon": "$(add)" },

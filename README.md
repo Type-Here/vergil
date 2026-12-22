@@ -96,12 +96,22 @@ More ways to read the code:
 - **Export to Markdown:** next to each request in the sidebar. Opens the explanations as a Markdown document, grouped by file, and copies it: ready for a pull request description.
 - **Quiz me:** a multiple-choice question about what a changed block does, written by the detail model when you ask for it. Answer it in the sidebar to see whether you were right, why, and the lines that show it; *Another question* asks about something else. It is optional: approval never depends on it.
 - **Question about this line:** in the line-by-line mode, ask about the current step; the answer is kept with the explanation.
-- **Setup** (bottom of the Vergil sidebar): which agents are connected, the effective language and detail model with where they are set, and a test of the detail model.
+- **Setup** (bottom of the Vergil sidebar): which agents are connected, the effective language, explanation level and detail model with where they are set, and a test of the detail model.
 - **Keyboard:** `Ctrl+Alt+V` (`Cmd+Alt+V` on macOS), then `N`/`P` next/previous explanation, `A` approve, `L` line by line, `E` explain the function at the cursor, `Down`/`Up` next/previous step.
 
 ## Configuration
 
 **Language.** Claude writes the "why" in the language you write to it in. To pick one explicitly, set the plugin option with `/config` in Claude Code (Vergil: *Explanation language*), or `language` in the configuration file.
+
+**Explanation level.** *Explanations* in the sidebar's Setup (or `explanations` in the configuration file) chooses which changes Claude explains:
+
+| Level | What Claude explains |
+|---|---|
+| `always` (default) | every change, imports included |
+| `essential` | only what is not obvious: Vergil never asks about imports, comments or whitespace, and Claude skips what it judges obvious (renames, constants, simple calls). Fewer tokens. |
+| `off` | nothing, unless you ask |
+
+The level is read at every request, so changing it needs no restart. Whatever Claude skips, Vergil still lists in the sidebar, marked as not explained, with *Line by line* and *Quiz me* available. In step mode every change is explained.
 
 **Detailed explanations.** The *Explain in detail* link in an explanation asks a cheap model for a summary and a line-by-line walkthrough of the block. That model reads only the code, the recorded diff and the saved "why" from disk: nothing from Claude's conversation. Providers:
 
@@ -117,6 +127,7 @@ Settings are read, later ones winning, from `<user config dir>/vergil/config.jso
 ```json
 {
   "language": "Italian",
+  "explanations": "essential",
   "detail": { "provider": "ollama", "model": "qwen2.5-coder" }
 }
 ```

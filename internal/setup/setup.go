@@ -40,6 +40,7 @@ type Status struct {
 	Version        string  `json:"version"`
 	Root           string  `json:"root"`
 	Language       Setting `json:"language"`
+	Explanations   Setting `json:"explanations"`
 	DetailProvider Setting `json:"detailProvider"`
 	DetailModel    Setting `json:"detailModel"`
 	UserFile       string  `json:"userFile"`
@@ -68,6 +69,7 @@ func Read(root, version string, env Env) Status {
 		Version:        version,
 		Root:           root,
 		Language:       Setting{c.Language, src.Of("language")},
+		Explanations:   Setting{c.Level(), src.Of("explanations")},
 		DetailProvider: Setting{c.Detail.Provider, src.Of("detail.provider")},
 		DetailModel:    Setting{c.Detail.Model, src.Of("detail.model")},
 		UserFile:       config.UserFile(),

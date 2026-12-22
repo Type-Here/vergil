@@ -39,10 +39,11 @@ import {
   type WebviewMessage,
   withCodexApproval,
   withVergilIgnored,
+  explanationLevelLabel,
 } from "./logic";
 import { Sidebar } from "./sidebar";
 import type { Sharing } from "./logic";
-import type { Annotation, CodeDetail, DetailCheck, Prompt, Related, Resolved, SetupStatus, Status, Trace, TraceSummary } from "./types";
+import type { Annotation, CodeDetail, DetailCheck, ExplanationLevel, Prompt, Related, Resolved, SetupStatus, Status, Trace, TraceSummary } from "./types";
 
 const t = vscode.l10n.t;
 const ENABLED_COMMANDS = [
@@ -318,6 +319,32 @@ class Vergil implements vscode.CodeLensProvider {
     this.updateViews();
   }
 
+  /** Lets the user choose which changes the agent explains. */
+  async chooseExplanations(): Promise<void> {
+    const current = this.setup?.explanations.value ?? "always";
+    const items: (vscode.QuickPickItem & { level: ExplanationLevel })[] = [
+      { level: "always", label: explanationLevelLabel("always", t), detail: t("The agent explains every change, imports included.") },
+      {
+        level: "essential",
+        label: explanationLevelLabel("essential", t),
+        detail: t("Vergil skips imports, comments and spacing; the agent skips what it judges obvious. Fewer tokens."),
+      },
+      { level: "off", label: explanationLevelLabel("off", t), detail: t("No explanations: you still see every changed block, with line by line on demand.") },
+    ];
+    for (const i of items) if (i.level === current) i.description = t("current");
+    const pick = await vscode.window.showQuickPick(items, { title: t("Vergil: which changes should the agent explain?") });
+    if (!pick || pick.level === current) return;
+    try {
+      await this.backend.setExplanations(pick.level);
+    } catch (e) {
+      void vscode.window.showErrorMessage(t("Vergil: could not change the explanation level ({0})", message(e)));
+    }
+    await this.refreshSetup();
+    if (this.setup && this.setup.explanations.value !== pick.level) {
+      void vscode.window.showWarningMessage(t("Vergil: the explanation level is also set in the environment, which takes precedence."));
+    }
+  }
+
   /** Reads setup/status again (agents connected, effective settings). */
   async refreshSetup(): Promise<void> {
     try {
@@ -574,7 +601,9 @@ class Vergil implements vscode.CodeLensProvider {
           ? `$(warning) ${t("Vergil: code changed since the explanation")}`
           : a.status === "approved"
             ? `$(pass-filled) ${t("Vergil: approved")}`
-            : t("Vergil: explanation ready");
+            : a.why
+              ? t("Vergil: explanation ready")
+              : t("Vergil: change to review");
       lenses.push(new vscode.CodeLens(at, { title, command: "vergil.toggle", arguments: [a.id] }));
       if (a.kind !== "removed") lenses.push(new vscode.CodeLens(at, { title: t("Line by line"), command: "vergil.lines", arguments: [a.id] }));
       if (a.status !== "approved") lenses.push(new vscode.CodeLens(at, { title: t("Approve"), command: "vergil.approve", arguments: [a.id] }));
@@ -617,6 +646,8 @@ class Vergil implements vscode.CodeLensProvider {
         return this.exportFlow();
       case "stepMode":
         return this.setStepMode(m.on);
+      case "explanations":
+        return this.chooseExplanations();
       case "requestChanges":
         return this.requestChanges(m.id);
       case "quiz":
@@ -1383,6 +1414,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("vergil.exportTrace", () => vergil.exportFlow()),
     vscode.commands.registerCommand("vergil.exportRequest", () => vergil.exportRequest()),
     vscode.commands.registerCommand("vergil.quiz", (arg?: unknown) => vergil.quiz(arg)),
+    vscode.commands.registerCommand("vergil.explanations", () => vergil.chooseExplanations()),
     vscode.commands.registerCommand("vergil.requestChanges", (arg?: unknown) => vergil.requestChanges(arg)),
     vscode.commands.registerCommand("vergil.toggleStepMode", () => vergil.toggleStepMode()),
     vscode.commands.registerCommand("vergil.newTrace", () => vergil.newFlow()),

@@ -474,6 +474,19 @@ func (h *Handler) call(method string, params json.RawMessage) (any, error) {
 			return nil, errInvalidParams
 		}
 		return p, step.Set(h.Store, p.Enabled)
+	case "explanations/set":
+		var p struct {
+			Level string `json:"level"`
+		}
+		if json.Unmarshal(params, &p) != nil {
+			return nil, errInvalidParams
+		}
+		switch p.Level {
+		case config.ExplainAlways, config.ExplainEssential, config.ExplainOff:
+		default:
+			return nil, errInvalidParams
+		}
+		return p, config.SetProject(h.Store.Root, "explanations", p.Level)
 	}
 	return nil, errMethodNotFound{method}
 }

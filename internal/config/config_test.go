@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Type-Here/vergil/internal/testenv"
@@ -56,5 +57,36 @@ func TestExplainSources(t *testing.T) {
 		if src.Of(k) != v {
 			t.Errorf("%s: got %s want %s", k, src.Of(k), v)
 		}
+	}
+}
+
+func TestLevelAndSetProject(t *testing.T) {
+	testenv.Home(t)
+	root := t.TempDir()
+	if c, _ := Load(root); c.Level() != ExplainAlways {
+		t.Fatalf("default level: %q", c.Level())
+	}
+	os.MkdirAll(filepath.Dir(ProjectFile(root)), 0o755)
+	os.WriteFile(ProjectFile(root), []byte(`{"language":"Italian","detail":{"model":"opus"}}`), 0o644)
+	if err := SetProject(root, "explanations", ExplainEssential); err != nil {
+		t.Fatal(err)
+	}
+	c, src, _ := Explain(root)
+	if c.Level() != ExplainEssential || c.Language != "Italian" || c.Detail.Model != "opus" || src.Of("explanations") != SourceProject {
+		t.Fatalf("after set: %+v", c)
+	}
+	t.Setenv("VERGIL_EXPLANATIONS", "OFF")
+	if c, _ := Load(root); c.Level() != ExplainOff {
+		t.Fatalf("env: %q", c.Level())
+	}
+	t.Setenv("VERGIL_EXPLANATIONS", "sometimes")
+	if c, _ := Load(root); c.Level() != ExplainAlways {
+		t.Fatalf("unknown value: %q", c.Level())
+	}
+	if err := SetProject(root, "explanations", ""); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(ProjectFile(root)); strings.Contains(string(b), "explanations") {
+		t.Fatalf("not removed: %s", b)
 	}
 }

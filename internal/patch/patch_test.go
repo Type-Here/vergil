@@ -60,3 +60,13 @@ func TestMapLine(t *testing.T) {
 		t.Fatalf("shift: %d %v", n, ok)
 	}
 }
+
+func TestReformatted(t *testing.T) {
+	h := []model.Hunk{{OldStart: 1, NewStart: 1, Lines: []string{
+		" a", "-if (x) {", "-  y();", "+if (x){", "+    y(1);", "+    z();", " b", "-c", "+ c ",
+	}}}
+	// line 2 reformatted, line 3 changed, line 4 added, line 6 reformatted
+	if got, want := Reformatted(h), []int{2, 6}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+}

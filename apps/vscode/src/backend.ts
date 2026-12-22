@@ -2,7 +2,7 @@
 import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as path from "node:path";
-import type { Annotation, CodeDetail, DetailCheck, Prompt, QA, Range, Trace, TraceSummary, Related, Resolved, SetupStatus, Status } from "./types";
+import type { Annotation, CodeDetail, DetailCheck, ExplanationLevel, Prompt, QA, Range, Trace, TraceSummary, Related, Resolved, SetupStatus, Status } from "./types";
 
 interface Pending {
   resolve: (v: unknown) => void;
@@ -190,6 +190,10 @@ export class Backend {
   }
 
   /** Step mode: the agent stops at each change until the user answers. */
+  setExplanations(level: ExplanationLevel): Promise<{ level: string }> {
+    return this.request("explanations/set", { level });
+  }
+
   stepMode(): Promise<{ enabled: boolean }> {
     return this.request("step/get");
   }

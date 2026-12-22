@@ -29,6 +29,65 @@ type grammar struct {
 	calls    map[string]string // node kind -> field holding the callee
 }
 
+// triviaKinds are the node kinds of imports and comments, in every bundled
+// grammar: lines made only of them never need an explanation.
+var triviaKinds = map[string]bool{
+	"comment": true, "line_comment": true, "block_comment": true,
+	"import_declaration": true, "package_clause": true, "package_declaration": true, // Go, Java
+	"import_statement": true, "import_from_statement": true, "future_import_statement": true, // TS, JS, Python
+	"use_declaration": true, "extern_crate_declaration": true, // Rust
+	"using_directive": true, // C#
+}
+
+// Trivia returns the lines (1-based) that hold only imports and comments.
+// ok is false when the language has no bundled grammar.
+func Trivia(path, text string) (map[int]bool, bool) {
+	g, found := grammars[language(path)]
+	if !found {
+		return nil, false
+	}
+	parser := sitter.NewParser()
+	defer parser.Close()
+	if err := parser.SetLanguage(sitter.NewLanguage(g.lang())); err != nil {
+		return nil, false
+	}
+	src := []byte(text)
+	tree := parser.Parse(src, nil)
+	if tree == nil {
+		return nil, false
+	}
+	defer tree.Close()
+	lines := strings.Split(text, "\n")
+	out := map[int]bool{}
+	var visit func(n *sitter.Node)
+	visit = func(n *sitter.Node) {
+		if triviaKinds[n.Kind()] {
+			start, end := n.StartPosition(), n.EndPosition()
+			for row := start.Row; row <= end.Row && int(row) < len(lines); row++ {
+				line := lines[row]
+				if row == start.Row && strings.TrimSpace(line[:min(int(start.Column), len(line))]) != "" {
+					continue // code before the comment on the same line
+				}
+				if row == end.Row {
+					if end.Column == 0 && row > start.Row {
+						continue
+					}
+					if rest := strings.TrimSpace(line[min(int(end.Column), len(line)):]); rest != "" && rest != ";" {
+						continue // code after it
+					}
+				}
+				out[int(row)+1] = true
+			}
+			return
+		}
+		for i := uint(0); i < n.ChildCount(); i++ {
+			visit(n.Child(i))
+		}
+	}
+	visit(tree.RootNode())
+	return out, true
+}
+
 var (
 	tsDecls = map[string]string{
 		"function_declaration": "name", "generator_function_declaration": "name", "class_declaration": "name",

@@ -76,9 +76,6 @@ func TestStop(t *testing.T) {
 	if strings.Contains(got, "b.ts") {
 		t.Fatalf("other session reported: %q", got)
 	}
-	if got := run(true); got != "" {
-		t.Fatalf("must not block twice, got %q", got)
-	}
 	var out bytes.Buffer
 	in, _ := json.Marshal(map[string]any{"session_id": "s1", "prompt_id": "p2"})
 	if Stop(bytes.NewReader(in), &out); out.Len() != 0 {
@@ -92,6 +89,118 @@ func TestStop(t *testing.T) {
 		if got := run(false); i == 0 && !strings.Contains(got, "lines 1-1") || i == 1 && got != "" {
 			t.Fatalf("after annotation %d got %q", i, got)
 		}
+	}
+}
+
+// stopTurn writes a.ts with an import, a comment and a function, all added
+// by one edit of turn p1, and returns a runner for the Stop hook.
+func stopTurn(t *testing.T, level string) (*store.Store, func(active bool) string) {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv("CLAUDE_PROJECT_DIR", root)
+	t.Setenv("VERGIL_EXPLANATIONS", level)
+	s, _ := store.New(root)
+	os.WriteFile(filepath.Join(root, "a.ts"), []byte("import x from \"x\";\n// note\nfunction f() {\n  return 1;\n}\n"), 0o644)
+	created := []model.Hunk{{NewStart: 1, NewLines: 5, Lines: []string{"+import x from \"x\";", "+// note", "+function f() {", "+  return 1;", "+}"}}}
+	s.SaveEdit(model.Edit{ID: "edit_1", Timestamp: time.Now().UTC(), SessionID: "s1", PromptID: "p1", Tool: "Write", File: "a.ts", Patch: created})
+	return s, func(active bool) string {
+		var out bytes.Buffer
+		in, _ := json.Marshal(map[string]any{"session_id": "s1", "prompt_id": "p1", "stop_hook_active": active})
+		if err := Stop(bytes.NewReader(in), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+}
+
+// skipped returns "file:symbol:start-end:reason" for the saved annotations.
+func skipped(s *store.Store) []string {
+	anns, _ := s.Annotations()
+	var out []string
+	for _, a := range anns {
+		out = append(out, fmt.Sprintf("%s:%s:%d-%d:%s", a.Anchor.File, a.Anchor.Symbol, a.Anchor.Range.StartLine, a.Anchor.Range.EndLine, a.Skipped))
+	}
+	return out
+}
+
+func TestStopLevels(t *testing.T) {
+	t.Run("always", func(t *testing.T) {
+		s, run := stopTurn(t, "always")
+		if got := run(false); !strings.Contains(got, "a.ts lines 1-2") || !strings.Contains(got, "(in f)") {
+			t.Fatalf("reminder: %q", got)
+		}
+		if got := run(true); got != "" {
+			t.Fatalf("must not block twice, got %q", got)
+		}
+		if got := fmt.Sprint(skipped(s)); !strings.Contains(got, "a.ts:f:3-5:ignored") || !strings.Contains(got, "a.ts::1-1:trivial") {
+			t.Fatalf("recorded: %v", got)
+		}
+	})
+	t.Run("essential", func(t *testing.T) {
+		s, run := stopTurn(t, "essential")
+		got := run(false)
+		if !strings.Contains(got, "(in f)") || strings.Contains(got, "lines 1-") || !strings.Contains(got, "not obvious") {
+			t.Fatalf("reminder must list only f: %q", got)
+		}
+		run(true)
+		if got := fmt.Sprint(skipped(s)); !strings.Contains(got, "a.ts:f:3-5:agent") || !strings.Contains(got, "a.ts::1-1:trivial") {
+			t.Fatalf("recorded: %v", got)
+		}
+	})
+	t.Run("essential after annotate", func(t *testing.T) {
+		s, run := stopTurn(t, "essential")
+		s.SaveAnnotation(model.Annotation{ID: "ann_x", SessionID: "s1", PromptID: "p1", Why: "w", Anchor: model.Anchor{File: "other.ts"}})
+		if got := run(false); got != "" {
+			t.Fatalf("the agent already judged: %q", got)
+		}
+		if got := fmt.Sprint(skipped(s)); !strings.Contains(got, "a.ts:f:3-5:agent") {
+			t.Fatalf("recorded: %v", got)
+		}
+	})
+	t.Run("essential obvious only", func(t *testing.T) {
+		root := t.TempDir()
+		t.Setenv("CLAUDE_PROJECT_DIR", root)
+		t.Setenv("VERGIL_EXPLANATIONS", "essential")
+		s, _ := store.New(root)
+		os.WriteFile(filepath.Join(root, "a.ts"), []byte("import x from \"x\";\nimport y from \"y\";\n"), 0o644)
+		s.SaveEdit(model.Edit{ID: "e", Timestamp: time.Now().UTC(), SessionID: "s1", PromptID: "p1", Tool: "Edit", File: "a.ts",
+			Patch: []model.Hunk{{OldStart: 1, NewStart: 1, Lines: []string{" import x from \"x\";", "+import y from \"y\";"}}}})
+		var out bytes.Buffer
+		in, _ := json.Marshal(map[string]any{"session_id": "s1", "prompt_id": "p1"})
+		if Stop(bytes.NewReader(in), &out); out.Len() != 0 {
+			t.Fatalf("an import needs no why: %q", out.String())
+		}
+		if got := fmt.Sprint(skipped(s)); got != "[a.ts::2-2:trivial]" {
+			t.Fatalf("recorded: %v", got)
+		}
+	})
+	t.Run("off", func(t *testing.T) {
+		s, run := stopTurn(t, "off")
+		if got := run(false); got != "" {
+			t.Fatalf("off never blocks: %q", got)
+		}
+		if got := fmt.Sprint(skipped(s)); !strings.Contains(got, "a.ts:f:3-5:off") || !strings.Contains(got, "a.ts::1-1:off") {
+			t.Fatalf("recorded: %v", got)
+		}
+		if got := run(false); got != "" || len(skipped(s)) != 2 {
+			t.Fatalf("a second stop must not record again: %q %v", got, skipped(s))
+		}
+	})
+}
+
+func TestLevelInstructions(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CLAUDE_PROJECT_DIR", root)
+	t.Setenv("VERGIL_EXPLANATIONS", "essential")
+	var out bytes.Buffer
+	in, _ := json.Marshal(map[string]any{"session_id": "s1", "prompt_id": "p1", "prompt": "Add coupons"})
+	if err := UserPromptSubmit(bytes.NewReader(in), &out); err != nil || !strings.Contains(out.String(), "explanation level: essential") {
+		t.Fatalf("got %q %v", out.String(), err)
+	}
+	t.Setenv("VERGIL_EXPLANATIONS", "always")
+	out.Reset()
+	if UserPromptSubmit(bytes.NewReader(in), &out); out.Len() != 0 {
+		t.Fatalf("always adds nothing: %q", out.String())
 	}
 }
 

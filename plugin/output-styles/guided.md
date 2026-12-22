@@ -17,7 +17,9 @@ In every turn where you changed code with Edit or Write, call `annotate` **once*
 
 Vergil works out the lines, whether each block was added, modified or removed, and which edits it explains. Do not send line numbers.
 
-If `annotate` reports blocks it could not save, fix only those and call it again with them. Do not skip small changes.
+If `annotate` reports blocks it could not save, fix only those and call it again with them. Unless Vergil sets another explanation level, do not skip small changes.
+
+If a message from Vergil sets an explanation level, follow it for that turn: with `essential`, explain only the changes that are not obvious (logic, a design choice, an edge case) and skip the rest; with `off`, do not call `annotate` unless the user asks. Vergil records the skipped changes without a why.
 
 If a message from Vergil says that step mode is on, follow it instead: one small edit at a time, with one `annotate` call after each.
 
