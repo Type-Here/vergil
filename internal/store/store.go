@@ -116,7 +116,11 @@ func writeJSON(path string, v any) error {
 		os.Remove(tmp.Name())
 		return err
 	}
-	return os.Rename(tmp.Name(), path) // atomic: watchers never see half-written files
+	if err := rename(tmp.Name(), path); err != nil { // atomic: watchers never see half-written files
+		os.Remove(tmp.Name())
+		return err
+	}
+	return nil
 }
 
 func readAll[T any](dir string) ([]T, error) {
@@ -132,7 +136,7 @@ func readAll[T any](dir string) ([]T, error) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		b, err := readFile(filepath.Join(dir, e.Name()))
 		if err != nil {
 			return nil, err
 		}
@@ -187,7 +191,7 @@ func (s *Store) Annotation(id string) (model.Annotation, error) {
 	if strings.ContainsAny(id, `/\`) {
 		return a, fmt.Errorf("invalid annotation id %q", id)
 	}
-	b, err := os.ReadFile(filepath.Join(s.dir("annotations"), id+".json"))
+	b, err := readFile(filepath.Join(s.dir("annotations"), id+".json"))
 	if err != nil {
 		return a, err
 	}
@@ -204,7 +208,7 @@ func (s *Store) DeleteAnnotations(ids []string) (int, error) {
 		if id == "" || strings.ContainsAny(id, `/\`) {
 			return n, fmt.Errorf("invalid annotation id %q", id)
 		}
-		err := os.Remove(filepath.Join(s.dir("annotations"), id+".json"))
+		err := remove(filepath.Join(s.dir("annotations"), id+".json"))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -218,7 +222,7 @@ func (s *Store) DeleteAnnotations(ids []string) (int, error) {
 
 // ReadState reads a small state file directly under .vergil/.
 func (s *Store) ReadState(name string, v any) error {
-	b, err := os.ReadFile(s.dir(name))
+	b, err := readFile(s.dir(name))
 	if err != nil {
 		return err
 	}
@@ -272,7 +276,7 @@ func (s *Store) Trace(id string) (model.Trace, error) {
 	if strings.ContainsAny(id, `/\`) || id == "" {
 		return t, fmt.Errorf("invalid trace id %q", id)
 	}
-	b, err := os.ReadFile(filepath.Join(s.dir("traces"), id+".json"))
+	b, err := readFile(filepath.Join(s.dir("traces"), id+".json"))
 	if err != nil {
 		return t, err
 	}
@@ -285,5 +289,5 @@ func (s *Store) DeleteTrace(id string) error {
 	if strings.ContainsAny(id, `/\`) || id == "" {
 		return fmt.Errorf("invalid trace id %q", id)
 	}
-	return os.Remove(filepath.Join(s.dir("traces"), id+".json"))
+	return remove(filepath.Join(s.dir("traces"), id+".json"))
 }
