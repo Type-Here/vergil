@@ -1,11 +1,13 @@
-# Downloads the vergil binary for this plugin version (Windows), checks it
-# against the release's SHA256SUMS and prints its path. Messages go to stderr.
+# Prints the path of the vergil binary for this plugin version (Windows),
+# from the per-user cache %LOCALAPPDATA%\vergil\bin\<version>\ shared by
+# every agent and seeded by the VS Code extension. If it is missing, downloads
+# it and checks it against the release's SHA256SUMS. Messages go to stderr.
 param([Parameter(Mandatory = $true)][string]$Root)
 $ErrorActionPreference = 'Stop'
 try {
   $version = (Get-Content -Raw (Join-Path $Root '.claude-plugin\plugin.json') | ConvertFrom-Json).version
   $asset = "vergil_${version}_windows_amd64.exe"
-  $data = if ($env:CLAUDE_PLUGIN_DATA) { $env:CLAUDE_PLUGIN_DATA } else { Join-Path $env:LOCALAPPDATA 'vergil' }
+  $data = Join-Path $env:LOCALAPPDATA 'vergil'
   $dir = Join-Path $data "bin\$version"
   $bin = Join-Path $dir 'vergil.exe'
   if (-not (Test-Path $bin)) {
@@ -24,7 +26,9 @@ try {
       throw "checksum mismatch for ${asset}: expected $want, got $got"
     }
     Move-Item -Force $tmp $bin
-    Get-ChildItem (Join-Path $data 'bin') -Directory | Where-Object { $_.Name -ne $version } | Remove-Item -Recurse -Force
+    # Other versions only after a month: agents on different versions share this cache.
+    $old = (Get-Date).AddDays(-30)
+    Get-ChildItem (Join-Path $data 'bin') -Directory | Where-Object { $_.Name -ne $version -and $_.LastWriteTime -lt $old } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
   }
   Write-Output $bin
 } catch {

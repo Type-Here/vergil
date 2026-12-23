@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { runTrace } from "./agent";
-import { Backend, findBackend } from "./backend";
+import { Backend, findBackend, seedSharedBinary } from "./backend";
 import {
   claudeInstallCommand,
   codexInstallCommand,
@@ -1499,6 +1499,8 @@ function pickRoot(): string | undefined {
 }
 
 export function activate(context: vscode.ExtensionContext): void {
+  // Share the bundled binary with the agent plugins, so they need no download.
+  seedSharedBinary(context.extensionPath, String(context.extension.packageJSON.version ?? "")).catch(() => undefined);
   const root = pickRoot();
   if (!root) return;
   const log = vscode.window.createOutputChannel("Vergil");

@@ -1,6 +1,7 @@
 // JSON-RPC client for `vergil serve` (newline-delimited JSON over stdio).
 import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, promises as fsp } from "node:fs";
+import { homedir } from "node:os";
 import * as path from "node:path";
 import type { Annotation, CodeDetail, DetailCheck, ExplanationLevel, Overview, Prompt, QA, Range, Trace, TraceSummary, Related, Resolved, SetupStatus, Status } from "./types";
 
@@ -37,6 +38,46 @@ export function findBackend(setting: string, workspaceRoot: string, extensionPat
     if (existsSync(bundled)) return bundled;
   }
   return exe; // resolved through PATH by spawn
+}
+
+/**
+ * The per-user cache the agent plugin's launcher reads the binary from
+ * (plugin/bin/vergil and fetch.ps1): one copy per version, shared by every
+ * agent.
+ */
+export function sharedBinaryPath(version: string, env: NodeJS.ProcessEnv = process.env, platform = process.platform, home = homedir()): string {
+  if (platform === "win32") {
+    const local = env.LOCALAPPDATA || path.join(home, "AppData", "Local");
+    return path.win32.join(local, "vergil", "bin", version, "vergil.exe");
+  }
+  const cache = env.XDG_CACHE_HOME || path.join(home, ".cache");
+  return path.posix.join(cache, "vergil", "bin", version, "vergil");
+}
+
+/**
+ * Copies the binary bundled in a platform VSIX into the shared cache, unless
+ * a copy of that version is already there, so the agent plugin does not
+ * download it again. Returns the copied path, or undefined when there was
+ * nothing to do. The copy goes through a temporary file: a launcher starting
+ * meanwhile never runs a partial binary.
+ */
+export async function seedSharedBinary(extensionPath: string, version: string, env: NodeJS.ProcessEnv = process.env, platform = process.platform, home = homedir()): Promise<string | undefined> {
+  const exe = platform === "win32" ? "vergil.exe" : "vergil";
+  const bundled = path.join(extensionPath, "bin", exe);
+  const target = sharedBinaryPath(version, env, platform, home);
+  if (!version || !existsSync(bundled) || existsSync(target)) return undefined;
+  await fsp.mkdir(path.dirname(target), { recursive: true });
+  const tmp = `${target}.copy-${process.pid}-${Date.now()}`;
+  try {
+    await fsp.copyFile(bundled, tmp);
+    await fsp.chmod(tmp, 0o755);
+    await fsp.rename(tmp, target);
+  } catch (e) {
+    await fsp.rm(tmp, { force: true });
+    if (existsSync(target)) return undefined; // another window was faster
+    throw e;
+  }
+  return target;
 }
 
 export class Backend {

@@ -1,11 +1,13 @@
 #!/bin/sh
-# Vergil launcher for the Claude Code plugin: runs the vergil binary that
-# matches this plugin's version, downloading it from the GitHub release on
-# first use and checking it against the release's SHA256SUMS.
+# Vergil launcher for the agent plugin (Claude Code, Codex): runs the vergil
+# binary that matches this plugin's version.
 #
-# Order: $VERGIL_BINARY, a development build in ../build/, then the cached
-# download in $CLAUDE_PLUGIN_DATA. Messages go to stderr only: stdout belongs
-# to the MCP server and to the hooks.
+# Order: $VERGIL_BINARY, a development build in ../build/, then the copy in
+# the per-user cache ~/.cache/vergil/bin/<version>/ ($XDG_CACHE_HOME). Every
+# agent shares that cache, and the VS Code extension puts the binary of its
+# VSIX there, so nothing is downloaded twice. If it is missing, it is
+# downloaded from the GitHub release and checked against SHA256SUMS.
+# Messages go to stderr only: stdout belongs to the MCP server and the hooks.
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -42,7 +44,7 @@ esac
 asset="vergil_${version}_${os}_${arch}"
 [ "$os" = windows ] && asset="$asset.exe"
 
-data=${CLAUDE_PLUGIN_DATA:-${XDG_CACHE_HOME:-$HOME/.cache}/vergil}
+data=${XDG_CACHE_HOME:-$HOME/.cache}/vergil
 dir="$data/bin/$version"
 bin="$dir/$exe"
 
@@ -80,10 +82,10 @@ if [ ! -x "$bin" ]; then
   [ "$want" = "$got" ] || fail "checksum mismatch for $asset: expected $want, got $got"
   chmod +x "$tmp"
   mv -f "$tmp" "$bin" # atomic: concurrent first runs never see a partial file
-  # Drop binaries of older plugin versions.
-  for old in "$data"/bin/*; do
-    [ "$old" = "$dir" ] || rm -rf "$old"
-  done
+  # Drop other versions left untouched for a month. Not sooner: two agents
+  # on different plugin versions share this cache and must not keep
+  # deleting each other's binary.
+  find "$data/bin" -mindepth 1 -maxdepth 1 -type d ! -name "$version" -mtime +30 -exec rm -rf {} + 2>/dev/null || true
 fi
 
 exec "$bin" "$@"

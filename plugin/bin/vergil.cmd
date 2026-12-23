@@ -1,7 +1,7 @@
 @echo off
 rem Vergil launcher for the Claude Code plugin on Windows (cmd.exe).
 rem Same order as bin/vergil: %VERGIL_BINARY%, a development build in
-rem ..\build\, then the download cached in %CLAUDE_PLUGIN_DATA%.
+rem ..\build\, then the per-user cache in %LOCALAPPDATA%\vergil (fetch.ps1).
 setlocal
 set "ROOT=%~dp0.."
 if defined VERGIL_BINARY (
