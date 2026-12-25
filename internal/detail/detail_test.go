@@ -273,3 +273,35 @@ func TestQuiz(t *testing.T) {
 		}
 	}
 }
+
+// A block the agent did not explain has no language: the request it
+// answered tells which language the developer writes in.
+func TestLanguageFromTheRequest(t *testing.T) {
+	st, a := setup(t)
+	a.PromptID = "p1"
+	st.SaveAnnotation(a)
+	st.SavePrompt(model.Prompt{ID: "p0", Text: "older request", Timestamp: time.Now().Add(-time.Hour)})
+	st.SavePrompt(model.Prompt{ID: "p1", Text: "aggiungi un catalogo\n  prodotti per categoria", Timestamp: time.Now().Add(-time.Minute)})
+	f := &fake{answer: `{"summary":"Somma.","lines":[]}`}
+	e := &Explainer{Store: st, Provider: f, Now: time.Now}
+	if _, err := e.Explain(context.Background(), "ann_1"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.got.System, `the language of this request from the developer: "aggiungi un catalogo prodotti per categoria"`) {
+		t.Fatalf("system: %s", f.got.System)
+	}
+	// Any code: the latest request, when no explanation carries a language.
+	lines := strings.Split("// moved\n"+strings.TrimSuffix(src, "\n"), "\n")
+	if _, err := e.ExplainCode(context.Background(), "a.js", lines, model.Range{StartLine: 4, EndLine: 7}, "add", false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.got.System, "aggiungi un catalogo") {
+		t.Fatalf("code system: %s", f.got.System)
+	}
+	// A configured language still wins.
+	e.Language = "French"
+	e.Explain(context.Background(), "ann_1")
+	if !strings.Contains(f.got.System, "Write in French.") {
+		t.Fatalf("configured: %s", f.got.System)
+	}
+}

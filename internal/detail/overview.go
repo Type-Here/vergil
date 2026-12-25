@@ -122,6 +122,8 @@ func (e *Explainer) RequestOverview(ctx context.Context, ids []string, regenerat
 		title = e.request(anns[0])
 		if anns[0].Language != "" {
 			lang = anns[0].Language
+		} else if l := e.requestLanguage(anns[0].PromptID); l != "" && e.Language == "" {
+			lang = l
 		}
 	}
 

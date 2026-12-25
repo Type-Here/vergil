@@ -104,7 +104,28 @@ func (e *Explainer) language(a model.Annotation) string {
 	if e.Language != "" {
 		return e.Language
 	}
+	// Recorded without the agent (no annotate call): the request it answered
+	// still says which language the developer writes in.
+	if l := e.requestLanguage(a.PromptID); l != "" {
+		return l
+	}
 	return "the same language as the author's note"
+}
+
+// requestLanguage names the language of a recorded request: the one with
+// this id, or the latest when id is empty. Empty when none is recorded.
+func (e *Explainer) requestLanguage(id string) string {
+	ps, _ := e.Store.Prompts()
+	for i := len(ps) - 1; i >= 0; i-- {
+		if (id == "" || ps[i].ID == id) && strings.TrimSpace(ps[i].Text) != "" {
+			text := []rune(strings.Join(strings.Fields(ps[i].Text), " "))
+			if len(text) > 200 {
+				text = text[:200]
+			}
+			return fmt.Sprintf("the language of this request from the developer: %q", string(text))
+		}
+	}
+	return ""
 }
 
 func (e *Explainer) system(a model.Annotation) string {

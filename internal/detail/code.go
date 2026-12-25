@@ -42,6 +42,9 @@ func (e *Explainer) codeLanguage() string {
 			}
 		}
 	}
+	if l := e.requestLanguage(""); l != "" {
+		return l
+	}
 	return "English"
 }
 
