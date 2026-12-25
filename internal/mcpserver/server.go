@@ -4,7 +4,10 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -36,6 +39,77 @@ type Server struct {
 	Store    *store.Store
 	Now      func() time.Time
 	Language string // language the why is requested in; empty: the user's
+
+	mu       sync.Mutex
+	projects map[string]project // by root, for agents that name the project per call
+}
+
+type project struct {
+	store    *store.Store
+	language string
+}
+
+// project returns the store and language for a tool call. Codex starts the
+// server in the plugin's folder and expands no variable, but sends its
+// session folder with every call (codex/sandbox-state-meta): when present it
+// names the project. Otherwise (Claude Code) the root found at start is used.
+func (s *Server) project(req *mcp.CallToolRequest) (*store.Store, string) {
+	dir := ""
+	if req != nil && req.Params != nil {
+		dir = SessionDir(req.Params.Meta)
+	}
+	if dir == "" {
+		return s.Store, s.Language
+	}
+	root := store.FindRoot(dir)
+	if s.Store != nil && root == s.Store.Root {
+		return s.Store, s.Language
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.projects[root]; ok {
+		return p.store, p.language
+	}
+	st, err := store.New(root)
+	if err != nil {
+		return s.Store, s.Language
+	}
+	cfg, _ := config.Load(root) // a broken config file must not take the tools away
+	if s.projects == nil {
+		s.projects = map[string]project{}
+	}
+	s.projects[root] = project{st, cfg.Language}
+	return st, cfg.Language
+}
+
+// SessionDir returns the agent's session folder from a tool call's _meta:
+// Codex's sandbox state (sandboxCwd, a file URL), else the first workspace of
+// its turn metadata. Empty when the agent sends neither.
+func SessionDir(meta mcp.Meta) string {
+	if state, ok := meta["codex/sandbox-state"].(map[string]any); ok {
+		if cwd, ok := state["sandboxCwd"].(string); ok {
+			if u, err := url.Parse(cwd); err == nil && u.Scheme == "file" && u.Path != "" {
+				p := u.Path
+				if len(p) > 2 && p[0] == '/' && p[2] == ':' { // file:///C:/dir on Windows
+					p = p[1:]
+				}
+				return filepath.FromSlash(p)
+			}
+			if filepath.IsAbs(cwd) {
+				return cwd
+			}
+		}
+	}
+	if turn, ok := meta["x-codex-turn-metadata"].(map[string]any); ok {
+		if ws, ok := turn["workspaces"].(map[string]any); ok {
+			for dir := range ws { // one entry per session in practice
+				if filepath.IsAbs(dir) {
+					return dir
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // Annotate resolves and stores the explanations of one turn.
@@ -43,8 +117,9 @@ func (s *Server) Annotate(ctx context.Context, req *mcp.CallToolRequest, in Anno
 	if len(in.Blocks) == 0 {
 		return nil, nil, fmt.Errorf("blocks is empty: add one block (file, symbol, why) per changed function, method or type")
 	}
+	st, language := s.project(req)
 	now := s.Now()
-	edits, err := s.Store.Edits()
+	edits, err := st.Edits()
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not read recorded edits: %w", err)
 	}
@@ -56,7 +131,7 @@ func (s *Server) Annotate(ctx context.Context, req *mcp.CallToolRequest, in Anno
 	for i, b := range in.Blocks {
 		blocks[i] = explain.Block{File: b.File, Symbol: b.Symbol, Why: b.Why}
 	}
-	res, err := explain.Record(s.Store, explain.Options{Now: now, Turn: turn, Language: s.Language, RequireWhy: true}, blocks)
+	res, err := explain.Record(st, explain.Options{Now: now, Turn: turn, Language: language, RequireWhy: true}, blocks)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -77,18 +152,19 @@ func (s *Server) Annotate(ctx context.Context, req *mcp.CallToolRequest, in Anno
 
 // Trace stores a guided flow written by the agent (/vergil:trace).
 func (s *Server) Trace(ctx context.Context, req *mcp.CallToolRequest, in trace.Input) (*mcp.CallToolResult, any, error) {
-	t, warnings, err := trace.Build(s.Store, in, s.Now())
+	st, _ := s.project(req)
+	t, warnings, err := trace.Build(st, in, s.Now())
 	if err != nil {
 		return nil, nil, err
 	}
-	if old, _ := s.Store.Traces(); old != nil {
+	if old, _ := st.Traces(); old != nil {
 		for _, o := range old {
 			if strings.EqualFold(o.Title, t.Title) { // calling again with the same title replaces
 				t.ID = o.ID
 			}
 		}
 	}
-	if err := s.Store.SaveTrace(t); err != nil {
+	if err := st.SaveTrace(t); err != nil {
 		return nil, nil, fmt.Errorf("could not save the trace: %w", err)
 	}
 	branches := 0
@@ -130,7 +206,11 @@ func Instructions(language string) string {
 // New builds the MCP server.
 func New(st *store.Store, cfg config.Config) *mcp.Server {
 	srv := &Server{Store: st, Now: time.Now, Language: cfg.Language}
-	m := mcp.NewServer(&mcp.Implementation{Name: "vergil", Version: Version}, &mcp.ServerOptions{Instructions: Instructions(cfg.Language)})
+	m := mcp.NewServer(&mcp.Implementation{Name: "vergil", Version: Version}, &mcp.ServerOptions{
+		Instructions: Instructions(cfg.Language),
+		// Asks Codex to send its session folder with every tool call (see project).
+		Capabilities: &mcp.ServerCapabilities{Experimental: map[string]any{"codex/sandbox-state-meta": map[string]any{}}},
+	})
 	no := false
 	mcp.AddTool(m, &mcp.Tool{
 		Name:        "annotate",

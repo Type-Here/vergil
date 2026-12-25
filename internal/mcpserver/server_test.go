@@ -265,3 +265,71 @@ func TestTraceTool(t *testing.T) {
 		t.Fatal("invalid trace accepted")
 	}
 }
+
+// Codex starts the server in the plugin's folder and names the project in
+// each call's _meta: explanations go to that project, in its language.
+func TestAnnotateInCodexSessionFolder(t *testing.T) {
+	pluginDir, project := t.TempDir(), t.TempDir()
+	os.MkdirAll(filepath.Join(project, ".git"), 0o755)
+	os.MkdirAll(filepath.Join(project, "src"), 0o755)
+	os.MkdirAll(filepath.Join(project, store.DirName), 0o755)
+	os.WriteFile(filepath.Join(project, store.DirName, "config.json"), []byte(`{"language":"German"}`), 0o644)
+	e := &env{root: project}
+	e.st, _ = store.New(project)
+	e.edit(t, "edit_1", "p1", "", v1, created(v1))
+
+	started, _ := store.New(pluginDir)
+	ct, srvT := mcp.NewInMemoryTransports()
+	ctx := context.Background()
+	if _, err := New(started, config.Config{}).Connect(ctx, srvT, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "codex"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	if _, ok := cs.InitializeResult().Capabilities.Experimental["codex/sandbox-state-meta"]; !ok {
+		t.Fatalf("capability not advertised: %+v", cs.InitializeResult().Capabilities)
+	}
+	meta := mcp.Meta{"codex/sandbox-state": map[string]any{"sandboxCwd": fileURL(filepath.Join(project, "src"))}}
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Meta: meta, Name: "annotate", Arguments: map[string]any{"blocks": []any{block("f", "why f")}}})
+	if err != nil || res.IsError {
+		t.Fatalf("%v %+v", err, res)
+	}
+	got := bySymbol(t, e.st)
+	if got["f"].Why != "why f" || got["f"].Language != "German" {
+		t.Fatalf("not saved in the session's project: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(pluginDir, store.DirName)); err == nil {
+		t.Fatal("wrote into the plugin folder")
+	}
+}
+
+func TestSessionDir(t *testing.T) {
+	abs := filepath.Join(t.TempDir(), "proj")
+	cases := []struct {
+		meta mcp.Meta
+		want string
+	}{
+		{nil, ""},
+		{mcp.Meta{"progressToken": 1}, ""},
+		{mcp.Meta{"codex/sandbox-state": map[string]any{"sandboxCwd": fileURL(abs)}}, abs},
+		{mcp.Meta{"x-codex-turn-metadata": map[string]any{"workspaces": map[string]any{abs: map[string]any{"has_changes": false}}}}, abs},
+		{mcp.Meta{"x-codex-turn-metadata": map[string]any{"workspaces": map[string]any{"relative": map[string]any{}}}}, ""},
+	}
+	for _, c := range cases {
+		if got := SessionDir(c.meta); got != c.want {
+			t.Errorf("SessionDir(%v) = %q, want %q", c.meta, got, c.want)
+		}
+	}
+}
+
+// fileURL is how Codex writes a folder: file:///home/u/p, file:///C:/p.
+func fileURL(p string) string {
+	p = filepath.ToSlash(p)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return "file://" + p
+}
