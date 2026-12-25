@@ -186,6 +186,7 @@
   "The agent judged this change obvious and did not explain it.": "L'agente ha giudicato ovvia questa modifica e non l'ha spiegata.",
   "Explanations are off: the agent did not explain this change.": "Spiegazioni disattivate: l'agente non ha spiegato questa modifica.",
   "The agent did not explain this change.": "L'agente non ha spiegato questa modifica.",
+  "The summary was written on request.": "Il riassunto è stato scritto su richiesta.",
   "every change": "ogni modifica",
   "only what is not obvious": "solo ci\u00f2 che non \u00e8 ovvio",
   "never": "mai",

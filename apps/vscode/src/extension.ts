@@ -1470,9 +1470,8 @@ async function connectAgent(root: string, log: vscode.OutputChannel, preset?: "c
  */
 async function allowCodexAnnotate(log: vscode.OutputChannel): Promise<void> {
   const config = path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "config.toml");
-  const current = fs.existsSync(config) ? fs.readFileSync(config, "utf8") : undefined;
-  const next = withCodexApproval(current);
-  if (next === undefined) return;
+  const read = () => (fs.existsSync(config) ? fs.readFileSync(config, "utf8") : undefined);
+  if (withCodexApproval(read()) === undefined) return;
   const allow = t("Allow");
   const choice = await vscode.window.showInformationMessage(
     t("Let Codex record explanations without asking each time? Vergil will add a setting for its annotate tool to {0}.", config),
@@ -1480,8 +1479,13 @@ async function allowCodexAnnotate(log: vscode.OutputChannel): Promise<void> {
     allow,
   );
   if (choice !== allow) return;
+  // The install runs in the terminal meanwhile and writes this file too: read
+  // it again now and only append, so its plugin and marketplace tables stay.
+  const current = read();
+  const next = withCodexApproval(current);
+  if (next === undefined) return;
   fs.mkdirSync(path.dirname(config), { recursive: true });
-  fs.writeFileSync(config, next);
+  fs.appendFileSync(config, next.slice((current ?? "").length));
   log.appendLine(`connect: allowed annotate in ${config}`);
 }
 

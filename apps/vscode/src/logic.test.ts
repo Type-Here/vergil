@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { overviewView, requestMarkdown, vergilSharing, withVergilSharing, currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
+import { skippedNote, overviewView, requestMarkdown, vergilSharing, withVergilSharing, currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -345,4 +345,11 @@ describe("overview", () => {
     const loading = overviewView({ kind: "class", title: "src/a.ts", loading: true }, () => undefined, fmt);
     expect(loading).toMatchObject({ label: "Overview of the type", title: "src/a.ts", loading: true, items: [] });
   });
+});
+
+test("the skipped note says when the summary was written on request", () => {
+  const a = { id: "a", kind: "added", status: "pending", skipped: "ignored", anchor: { file: "a.ts", symbol: "f", range: { startLine: 1, endLine: 2 } } } as unknown as Annotation;
+  expect(skippedNote(a, (s: string) => s)).toBe("The agent did not explain this change.");
+  expect(skippedNote({ ...a, summary: "Seeds the repository." }, (s: string) => s)).toBe("The agent did not explain this change. The summary was written on request.");
+  expect(skippedNote({ ...a, why: "because" }, (s: string) => s)).toBeUndefined();
 });

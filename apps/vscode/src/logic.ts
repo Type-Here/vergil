@@ -605,9 +605,19 @@ export function withCodexApproval(content: string | undefined): string | undefin
 
 // ---- setup section ----------------------------------------------------------
 
-/** Why a block has no explanation, when Vergil recorded it itself. */
+/**
+ * Why a block has no explanation, when Vergil recorded it itself. When a
+ * summary was written on request since, says so: the note is about the
+ * agent's why, not about the text shown above it.
+ */
 export function skippedNote(a: Annotation, t: T): string | undefined {
   if (a.why) return undefined;
+  const note = skippedReason(a, t);
+  if (!note) return undefined;
+  return a.summary ? `${note} ${t("The summary was written on request.")}` : note;
+}
+
+function skippedReason(a: Annotation, t: T): string | undefined {
   switch (a.skipped) {
     case "trivial":
       return t("Obvious change (import, comment or spacing): no explanation asked.");
