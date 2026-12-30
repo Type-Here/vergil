@@ -293,7 +293,9 @@ describe("quiz", () => {
     expect(open.caption).toBe("Question 2 \u00b7 1 of 1 answered right");
     const done = quizView({ ...a, quizzes: [q(1), q(2)] }, { index: 1, loading: false }, true, fmt);
     expect([done.answer, done.chosen, done.explanation, done.stale]).toEqual([1, 2, "Because.", true]);
-    expect(explanationMarkdown(a, { state: "aligned", range: { startLine: 1, endLine: 2 } })).toContain(commandUri("vergil.quiz", "ann_1"));
+    expect(explanationMarkdown(a, { state: "aligned", range: { startLine: 1, endLine: 2 }, quiz: true })).toContain(commandUri("vergil.quiz", "ann_1"));
+    // Off by default: the card offers it only when the setting is on.
+    expect(explanationMarkdown(a, { state: "aligned", range: { startLine: 1, endLine: 2 } })).not.toContain(commandUri("vergil.quiz", "ann_1"));
   });
 });
 

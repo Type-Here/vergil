@@ -100,7 +100,7 @@
         },
         "vergil.quiz": {
           "type": "boolean",
-          "default": true,
+          "default": false,
           "markdownDescription": "%config.quiz%"
         },
         "vergil.language": {

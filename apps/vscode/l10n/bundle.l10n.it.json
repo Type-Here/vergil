@@ -44,6 +44,7 @@
   "(top level)": "(livello superiore)",
   "Current request": "Richiesta corrente",
   "Earlier requests": "Richieste precedenti",
+  "No explanations yet. Ask the agent for a change: Vergil explains it here.": "Ancora nessuna spiegazione. Chiedi una modifica all'agente: Vergil la spiega qui.",
   "No explanations yet. Start Claude Code in this folder with the Vergil plugin and the \"vergil:guided\" output style, then ask for a change.": "Ancora nessuna spiegazione. Avvia Claude Code in questa cartella con il plugin Vergil e lo stile \"vergil:guided\", poi chiedi una modifica.",
   "Back to the list": "Torna all'elenco",
   "Step {0} of {1}": "Passo {0} di {1}",

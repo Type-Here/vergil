@@ -277,7 +277,9 @@ function list(): HTMLElement {
 function listBody(): HTMLElement {
   const s = state!.strings;
   if (!state!.current) {
-    const empty = h("div", { class: "empty" }, h("p", {}, s.empty), h("button", { class: "primary", onclick: () => post({ type: "connect" }) }, s.connect));
+    const empty = state!.connected
+      ? h("div", { class: "empty" }, h("p", {}, s.emptyConnected))
+      : h("div", { class: "empty" }, h("p", {}, s.empty), h("button", { class: "primary", onclick: () => post({ type: "connect" }) }, s.connect));
     return h("div", {}, empty, flows());
   }
   const out = h("div", {}, group(state!.current, true));

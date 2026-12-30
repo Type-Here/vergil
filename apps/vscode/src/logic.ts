@@ -155,7 +155,7 @@ export function explanationMarkdown(
       ? []
       : [
           `[$(list-ordered) ${t("Line by line")}](${commandUri("vergil.lines", a.id)})`,
-          ...(opts.quiz === false ? [] : [`[$(mortar-board) ${t("Quiz me")}](${commandUri("vergil.quiz", a.id)})`]),
+          ...(!opts.quiz ? [] : [`[$(mortar-board) ${t("Quiz me")}](${commandUri("vergil.quiz", a.id)})`]),
         ];
   const approve =
     a.status === "approved"
@@ -427,6 +427,8 @@ export interface SidebarState {
   traces?: TraceItem[];
   trace?: TraceView;
   mode: "list" | "lines" | "trace" | "quiz" | "overview";
+  /** An agent has the Vergil plugin: the empty list does not offer to connect one. */
+  connected?: boolean;
   quiz?: QuizView;
   current?: SidebarGroup;
   earlier: SidebarGroup[];
@@ -492,6 +494,7 @@ export function sidebarStrings(t: T): Record<string, string> {
     currentRequest: t("Current request"),
     earlier: t("Earlier requests"),
     empty: t('No explanations yet. Start Claude Code in this folder with the Vergil plugin and the "vergil:guided" output style, then ask for a change.'),
+    emptyConnected: t("No explanations yet. Ask the agent for a change: Vergil explains it here."),
     lineByLine: t("Line by line"),
     backToList: t("Back to the list"),
     step: t("Step {0} of {1}"),
@@ -690,9 +693,9 @@ export function setupView(
     },
     {
       label: t("Quiz me"),
-      value: opts.quiz === false ? t("off") : t("on"),
+      value: opts.quiz ? t("on") : t("off"),
       note: t("in the explanation card"),
-      action: { label: opts.quiz === false ? t("Turn on") : t("Turn off"), message: { type: "setQuiz", on: opts.quiz === false } },
+      action: { label: opts.quiz ? t("Turn off") : t("Turn on"), message: { type: "setQuiz", on: !opts.quiz } },
     },
   ];
   if (opts.sharing && opts.sharing !== "none") {

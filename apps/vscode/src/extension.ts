@@ -55,7 +55,7 @@ const ENABLED_COMMANDS = [
 
 /** "Quiz me" in the explanation cards (setting vergil.quiz). */
 function quizEnabled(): boolean {
-  return vscode.workspace.getConfiguration("vergil").get<boolean>("quiz", true);
+  return vscode.workspace.getConfiguration("vergil").get<boolean>("quiz", false);
 }
 
 function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number): (...a: A) => void {
@@ -417,6 +417,29 @@ class Vergil implements vscode.CodeLensProvider {
     }
   }
 
+  private connectPoll: ReturnType<typeof setInterval> | undefined;
+
+  /**
+   * The install runs in a terminal after connectAgent returns, and VS Code
+   * keeps the focus meanwhile: reads setup/status every few seconds until an
+   * agent new to it is connected, for at most three minutes.
+   */
+  async watchConnect(): Promise<void> {
+    await this.refreshSetup();
+    const before = new Set(this.setup?.agents.filter((a) => a.connected).map((a) => a.id));
+    if (this.connectPoll) clearInterval(this.connectPoll);
+    const until = Date.now() + 3 * 60_000;
+    this.connectPoll = setInterval(() => {
+      void this.refreshSetup().then(() => {
+        const done = this.setup?.agents.some((a) => a.connected && !before.has(a.id));
+        if ((done || Date.now() > until) && this.connectPoll) {
+          clearInterval(this.connectPoll);
+          this.connectPoll = undefined;
+        }
+      });
+    }, 3000);
+  }
+
   /** Reads setup/status again (agents connected, effective settings). */
   async refreshSetup(): Promise<void> {
     try {
@@ -556,6 +579,7 @@ class Vergil implements vscode.CodeLensProvider {
     const state: SidebarState = {
       step: stepView(this.stepOn, this.sessions, this.currentId, t),
       mode: "list", current: groups[0], earlier: groups.slice(1), strings: sidebarStrings(t), traces: traceItems(this.traces, t),
+      connected: !!this.setup?.agents.some((a) => a.connected) || !!this.devPluginDir(),
     };
     if (this.flow) {
       state.mode = "trace";
@@ -761,8 +785,7 @@ class Vergil implements vscode.CodeLensProvider {
       case "importTour":
         return this.importTour();
       case "connect":
-        await connectAgent(this.root, this.log, m.agent);
-        return this.refreshSetup();
+        return (await connectAgent(this.root, this.log, m.agent)) ? this.watchConnect() : this.refreshSetup();
       case "allowCodex":
         await allowCodexAnnotate(this.log);
         return this.refreshSetup();
@@ -1392,6 +1415,7 @@ class Vergil implements vscode.CodeLensProvider {
   }
 
   dispose(): void {
+    if (this.connectPoll) clearInterval(this.connectPoll);
     for (const th of this.threads.values()) th.dispose();
     this.comments.dispose();
     this.status.dispose();
@@ -1428,7 +1452,7 @@ function ignoreVergil(root: string): string {
  * Connects an agent to this project: installs the Vergil plugin from the
  * marketplace in a visible terminal and keeps .vergil/ out of git.
  */
-async function connectAgent(root: string, log: vscode.OutputChannel, preset?: "claude" | "codex"): Promise<void> {
+async function connectAgent(root: string, log: vscode.OutputChannel, preset?: "claude" | "codex"): Promise<boolean> {
   const choices = [
     { label: "Claude Code", description: t("installs the Vergil plugin"), id: "claude" as const },
     { label: "Codex CLI", description: t("installs the Vergil plugin"), id: "codex" as const },
@@ -1436,7 +1460,7 @@ async function connectAgent(root: string, log: vscode.OutputChannel, preset?: "c
   const pick =
     choices.find((c) => c.id === preset) ??
     (await vscode.window.showQuickPick(choices, { title: t("Vergil: Connect an agent"), placeHolder: t("Which agent writes the code in this project?") }));
-  if (!pick) return;
+  if (!pick) return false;
   const cli = pick.id;
   const version = await cliVersion(cli);
   if (!version) {
@@ -1444,7 +1468,7 @@ async function connectAgent(root: string, log: vscode.OutputChannel, preset?: "c
     const url = cli === "claude" ? "https://code.claude.com/docs" : "https://developers.openai.com/codex/cli";
     const choice = await vscode.window.showErrorMessage(t("Vergil: the {0} command was not found. Install {1}, then connect again.", cli, pick.label), docs);
     if (choice === docs) void vscode.env.openExternal(vscode.Uri.parse(url));
-    return;
+    return false;
   }
   log.appendLine(`connect: ${pick.label} ${version}`);
   const terminal = vscode.window.createTerminal({ name: t("Vergil: connect {0}", pick.label), cwd: root });
@@ -1456,12 +1480,13 @@ async function connectAgent(root: string, log: vscode.OutputChannel, preset?: "c
     void vscode.window.showInformationMessage(
       t("Vergil: when the install finishes in the terminal, start (or restart) Claude Code in this folder.") + ignored,
     );
-    return;
+    return true;
   }
   await allowCodexAnnotate(log);
   void vscode.window.showInformationMessage(
     t("Vergil: when the install finishes, start Codex in this folder and trust the Vergil hooks when Codex asks: without them changes are not recorded.") + ignored,
   );
+  return true;
 }
 
 /**
@@ -1578,8 +1603,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("vergil.explainAt", (file: string, line: number) => vergil.explainCode(file, line)),
     vscode.commands.registerCommand("vergil.goToSymbol", (s: string, f: string, l: number) => vergil.goToSymbol(s, f, l)),
     vscode.commands.registerCommand("vergil.connect", async () => {
-      await connectAgent(root, log);
-      await vergil.refreshSetup();
+      await ((await connectAgent(root, log)) ? vergil.watchConnect() : vergil.refreshSetup());
     }),
     vscode.commands.registerCommand("vergil.testDetail", () => vergil.testDetail()),
     vscode.window.onDidChangeWindowState((w) => w.focused && void vergil.refreshSetup()),

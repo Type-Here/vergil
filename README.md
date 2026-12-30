@@ -96,7 +96,7 @@ More ways to read the code:
 - **Overview:** the big picture between one block and a whole flow. *Overview* next to each request in the sidebar explains its changes together: what they do as a whole, then each changed function in reading order with its part in the whole. *Overview of the Type or File at the Cursor* (editor context menu) and *Overview of This File* (explorer) do the same for any code. Written by the detail model from the code, the saved "why"s and the calls between the parts found by the parser; cached by content.
 - **Export to Markdown:** next to each request in the sidebar. Opens the explanations as a Markdown document, grouped by file, and copies it: ready for a pull request description.
 - **Remove explanations:** one at a time (the trash icon on the comment in the editor, or the `x` next to it in the sidebar), every explanation of a request (*Remove* next to the request in the sidebar), or every explanation in a file (*Remove the Explanations in This File*, in the explorer menu or the command palette). Vergil asks first; the code and the recorded edits stay as they are.
-- **Quiz me:** a multiple-choice question about what a changed block does, written by the detail model when you ask for it. Answer it in the sidebar to see whether you were right, why, and the lines that show it; *Another question* asks about something else. It is optional: approval never depends on it.
+- **Quiz me:** a multiple-choice question about what a changed block does, written by the detail model when you ask for it. Answer it in the sidebar to see whether you were right, why, and the lines that show it; *Another question* asks about something else. It is optional and off by default (turn it on in the sidebar's Setup or with `vergil.quiz`): approval never depends on it.
 - **Question about this line:** in the line-by-line mode, ask about the current step; the answer is kept with the explanation.
 - **Setup** (bottom of the Vergil sidebar): which agents are connected, the effective language, explanation level and detail model with where they are set, and a test of the detail model.
 - **Keyboard:** `Ctrl+Alt+V` (`Cmd+Alt+V` on macOS), then `N`/`P` next/previous explanation, `A` approve, `L` line by line, `E` explain the function at the cursor, `O` overview of the type or file at the cursor, `Down`/`Up` next/previous step.
@@ -113,7 +113,7 @@ More ways to read the code:
 | `essential` | only what is not obvious: Vergil never asks about imports, comments or whitespace, and Claude skips what it judges obvious (renames, constants, simple calls). Fewer tokens. |
 | `off` | nothing, unless you ask |
 
-The level is read at every request, so changing it needs no restart. Whatever Claude skips, Vergil still lists in the sidebar, marked as not explained, with *Line by line* and *Quiz me* available. In step mode every change is explained.
+The level is read at every request, so changing it needs no restart. Whatever Claude skips, Vergil still lists in the sidebar, marked as not explained, with *Line by line* (and *Quiz me*, when on) available. In step mode every change is explained.
 
 **Detailed explanations.** The *Explain in detail* link in an explanation asks a cheap model for a summary and a line-by-line walkthrough of the block. That model reads only the code, the recorded diff and the saved "why" from disk: nothing from Claude's conversation. Providers:
 
