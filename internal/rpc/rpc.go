@@ -8,6 +8,8 @@
 //	annotations/setStatus {id, status}          -> Annotation
 //	history/at            {file, text, line}    -> History (every explanation about that line, newest first)
 //	annotations/setStatus {ids, status}         -> Annotation[] (those that still exist)
+//	watch/start           {}                    -> true, then a notification for every change of .vergil/:
+//	                                               vergil/changed {kinds} (see package watch)
 package rpc
 
 import (
@@ -33,6 +35,7 @@ import (
 	"github.com/Type-Here/vergil/internal/step"
 	"github.com/Type-Here/vergil/internal/store"
 	"github.com/Type-Here/vergil/internal/trace"
+	"github.com/Type-Here/vergil/internal/watch"
 )
 
 type request struct {
@@ -52,6 +55,17 @@ type response struct {
 	ID      json.RawMessage `json:"id"`
 	Result  any             `json:"result,omitempty"`
 	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type notification struct {
+	JSONRPC string `json:"jsonrpc"`
+	Method  string `json:"method"`
+	Params  any    `json:"params"`
+}
+
+// Changed is the argument of vergil/changed.
+type Changed struct {
+	Kinds []string `json:"kinds"`
 }
 
 const (
@@ -80,6 +94,11 @@ type Handler struct {
 
 	indexOnce sync.Once
 	index     *index.Index
+
+	watchOnce sync.Once
+	watchErr  error
+	// startWatch is set by Serve, which knows where notifications go.
+	startWatch func() error
 }
 
 func (h *Handler) projectIndex() *index.Index {
@@ -585,6 +604,12 @@ func (h *Handler) call(method string, params json.RawMessage) (any, error) {
 			return nil, errInvalidParams
 		}
 		return h.setStatus(p)
+	case "watch/start":
+		if h.startWatch == nil {
+			return nil, errors.New("watching needs a running server")
+		}
+		h.watchOnce.Do(func() { h.watchErr = h.startWatch() })
+		return h.watchErr == nil, h.watchErr
 	case "step/get":
 		return StepMode{step.Enabled(h.Store)}, nil
 	case "step/set":
@@ -631,13 +656,27 @@ func (h *Handler) Serve(r io.Reader, w io.Writer) error {
 	in := bufio.NewReaderSize(r, 1<<20)
 	var mu sync.Mutex
 	enc := json.NewEncoder(w)
-	write := func(resp response) {
+	send := func(v any) {
 		mu.Lock()
 		defer mu.Unlock()
-		_ = enc.Encode(resp)
+		_ = enc.Encode(v)
 	}
+	write := func(resp response) { send(resp) }
 	var wg sync.WaitGroup
 	defer wg.Wait() // answer in-flight slow requests before returning
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop() // before the wait: the watcher ends with the input
+	h.startWatch = func() error {
+		started := make(chan error, 2) // ready, then the end
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			started <- watch.Run(ctx, h.Store.Root, func() { started <- nil }, func(kinds []string) {
+				send(notification{"2.0", "vergil/changed", Changed{kinds}})
+			})
+		}()
+		return <-started
+	}
 	for {
 		line, err := in.ReadBytes('\n')
 		if len(line) > 1 {
