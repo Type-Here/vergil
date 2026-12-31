@@ -68,6 +68,33 @@ func (fakeProvider) Generate(context.Context, detail.Request) (json.RawMessage, 
 	return json.RawMessage(`{"summary":"Explained.","lines":[{"start":2,"end":3,"text":"Body."}]}`), nil
 }
 
+// gatedProvider answers only once the reply to request 2 is out, so the
+// order does not depend on how fast the machine is.
+type gatedProvider struct{ replied <-chan struct{} }
+
+func (gatedProvider) Name() string { return "fake:m" }
+func (p gatedProvider) Generate(ctx context.Context, r detail.Request) (json.RawMessage, error) {
+	select {
+	case <-p.replied:
+	case <-time.After(10 * time.Second): // the detail blocks the other requests
+	}
+	return fakeProvider{}.Generate(ctx, r)
+}
+
+// replyWatch closes replied when the reply to request 2 is written.
+type replyWatch struct {
+	bytes.Buffer
+	replied chan struct{}
+}
+
+func (w *replyWatch) Write(b []byte) (int, error) {
+	n, err := w.Buffer.Write(b)
+	if bytes.Contains(b, []byte(`"id":2,`)) {
+		close(w.replied)
+	}
+	return n, err
+}
+
 func TestDetailRunsAsync(t *testing.T) {
 	root := t.TempDir()
 	testenv.Home(t)
@@ -80,8 +107,8 @@ func TestDetailRunsAsync(t *testing.T) {
 	st.SaveAnnotation(a)
 	in := `{"jsonrpc":"2.0","id":1,"method":"annotations/detail","params":{"id":"ann_1"}}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"annotations/setStatus","params":{"id":"ann_1","status":"approved"}}` + "\n"
-	var out bytes.Buffer
-	h := &Handler{Store: st, NewProvider: func(config.Detail) (detail.Provider, error) { return fakeProvider{}, nil }}
+	out := replyWatch{replied: make(chan struct{})}
+	h := &Handler{Store: st, NewProvider: func(config.Detail) (detail.Provider, error) { return gatedProvider{out.replied}, nil }}
 	if err := h.Serve(strings.NewReader(in), &out); err != nil {
 		t.Fatal(err)
 	}
