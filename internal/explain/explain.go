@@ -21,6 +21,8 @@ type Block struct {
 	File   string
 	Symbol string // empty: changes outside any declaration
 	Why    string
+	Tags   []string // what to check in it (model.Tag*), with Check
+	Check  string
 	// Lines limits a block without symbol to these lines (default: every
 	// change of the file left unexplained).
 	Lines   []model.Range
@@ -64,7 +66,7 @@ func Record(st *store.Store, opt Options, blocks []Block) (Result, error) {
 	// Named blocks first, so unnamed ones get only the lines left over.
 	for pass := 0; pass < 2; pass++ {
 		for i, b := range blocks {
-			b.Symbol, b.Why = strings.TrimSpace(b.Symbol), strings.TrimSpace(b.Why)
+			b.Symbol, b.Why, b.Check = strings.TrimSpace(b.Symbol), strings.TrimSpace(b.Why), strings.TrimSpace(b.Check)
 			if unnamed[i] {
 				b.Symbol = ""
 			}
@@ -83,6 +85,11 @@ func Record(st *store.Store, opt Options, blocks []Block) (Result, error) {
 				fail(i, b, fmt.Errorf("why is required"))
 				continue
 			}
+			var err error
+			if b.Tags, err = model.CheckTags(b.Tags, b.Check); err != nil {
+				fail(i, b, err)
+				continue
+			}
 			f, err := c.file(rel)
 			if err != nil {
 				fail(i, b, err)
@@ -98,6 +105,7 @@ func Record(st *store.Store, opt Options, blocks []Block) (Result, error) {
 					fail(i, b, err)
 					continue
 				}
+				r.ann.Tags, r.ann.Check = b.Tags, b.Check
 				saved = append(saved, r)
 			} else {
 				rs, err := c.unnamed(rel, f, b)
@@ -105,13 +113,17 @@ func Record(st *store.Store, opt Options, blocks []Block) (Result, error) {
 					fail(i, b, err)
 					continue
 				}
-				saved = append(saved, rs...)
+				for _, r := range rs {
+					r.ann.Tags, r.ann.Check = b.Tags, b.Check
+					saved = append(saved, r)
+				}
 			}
 		}
 	}
 
 	for _, r := range saved {
 		r.ann.Skipped = r.skipped
+		r.ann.Priority = model.PriorityOf(r.ann, changedLines(c.files[r.ann.Anchor.File], r.ann.Anchor.Range))
 		reuse(&r.ann, existing)
 		if err := st.SaveAnnotation(r.ann); err != nil {
 			return res, fmt.Errorf("could not save annotation: %w", err)
@@ -169,6 +181,19 @@ func (c *call) newAnnotation(rel, symbol, why string, kind model.Kind, r model.R
 		a.EditID = a.EditIDs[n-1]
 	}
 	return a
+}
+
+// changedLines counts the lines of a range that the turn touched.
+func changedLines(f *changes.File, r model.Range) int {
+	seen := map[int]bool{}
+	for _, ch := range f.Changes {
+		for _, l := range ch.Touched {
+			if r.StartLine <= l && l <= r.EndLine {
+				seen[l] = true
+			}
+		}
+	}
+	return len(seen)
 }
 
 func overlapsAny(lines []int, r model.Range) bool {

@@ -21,14 +21,21 @@ func TestRoundTripAndStatus(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].Summary != "x" {
 		t.Fatalf("got %v %v", got, err)
 	}
-	if _, err := s.SetStatus(a.ID, model.StatusApproved, ""); err != nil {
+	if _, err := s.SetStatus(a.ID, model.StatusApproved, "", "Ann"); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := s.Annotation(a.ID)
 	if b.Status != model.StatusApproved {
 		t.Fatalf("status %s", b.Status)
 	}
-	if _, err := s.SetStatus(a.ID, "nope", ""); err == nil {
+	s.SetStatus(a.ID, model.StatusApproved, "", "Bob") // already approved: the first one counts
+	if c, _ := s.Annotation(a.ID); c.ApprovedBy != "Ann" || !c.ApprovedAt.Equal(b.ApprovedAt) || b.ApprovedAt.IsZero() {
+		t.Fatalf("approval: %+v", c)
+	}
+	if c, _ := s.SetStatus(a.ID, model.StatusRead, "", ""); c.ApprovedBy != "" || !c.ApprovedAt.IsZero() {
+		t.Fatalf("undone approval kept: %+v", c)
+	}
+	if _, err := s.SetStatus(a.ID, "nope", "", ""); err == nil {
 		t.Fatal("expected invalid status error")
 	}
 	if _, err := s.Annotation("../x"); err == nil {

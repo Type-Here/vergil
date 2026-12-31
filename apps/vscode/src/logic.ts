@@ -1,7 +1,7 @@
 // UI-independent logic, unit-tested with `bun test`. Every user-visible
 // string goes through a `T` function: vscode.l10n.t in the extension, `fmt`
 // (English, no translation) in tests.
-import type { Annotation, AnchorState, Quiz, DetailCheck, Kind, Overview, Prompt, QA, Related, Trace, TraceNext, TraceSummary, Resolved, SetupAgent, SetupSetting, SetupStatus } from "./types";
+import type { Annotation, AnchorState, Quiz, DetailCheck, Kind, Overview, Prompt, QA, Related, Trace, TraceNext, TraceSummary, Resolved, SetupAgent, SetupSetting, SetupStatus, Tag } from "./types";
 
 /** Translates a message and fills {0}, {1}... placeholders. */
 export type T = (message: string, ...args: Array<string | number | boolean>) => string;
@@ -43,6 +43,32 @@ export function progress(s: Session): { approved: number; total: number } {
   return { approved: s.annotations.filter((a) => a.status === "approved").length, total: s.annotations.length };
 }
 
+const rank = { high: 0, normal: 1, low: 2 };
+
+/** The changes of a request as the sidebar lists them: those to verify first, the obvious ones last. */
+export function readingOrder(s: Session | undefined): Annotation[] {
+  return [...(s?.annotations ?? [])].sort((a, b) => rank[a.priority ?? "normal"] - rank[b.priority ?? "normal"]); // stable
+}
+
+/** What "Approve all" of a request (or of its obvious changes) covers; a requested correction stays open. */
+export function bulkApproval(s: Session, obvious: boolean): { ids: string[]; unopened: Annotation[] } {
+  const open = readingOrder(s).filter((a) => (a.status === "pending" || a.status === "read") && (!obvious || a.priority === "low"));
+  return { ids: open.map((a) => a.id), unopened: open.filter((a) => a.status === "pending" && !!a.tags?.length) };
+}
+
+export function tagLabel(tag: Tag, t: T): string {
+  return (
+    {
+      assumption: t("assumption"),
+      "edge-case": t("edge case"),
+      security: t("security"),
+      "behavior-change": t("changes behavior"),
+      tradeoff: t("debatable choice"),
+      incomplete: t("incomplete"),
+    } as Record<string, string>
+  )[tag] ?? tag;
+}
+
 /**
  * Next annotation to look at after `currentId` in the same group: the first
  * not-approved one after it, wrapping around. Without a current one, the first
@@ -51,7 +77,7 @@ export function progress(s: Session): { approved: number; total: number } {
 export function nextAnnotation(sessions: Session[], currentId?: string): Annotation | undefined {
   const session = (currentId && sessions.find((s) => s.annotations.some((a) => a.id === currentId))) || sessions[0];
   if (!session) return undefined;
-  const list = session.annotations;
+  const list = readingOrder(session);
   const start = currentId ? list.findIndex((a) => a.id === currentId) + 1 : 0;
   for (let i = 0; i < list.length; i++) {
     const a = list[(start + i) % list.length]!;
@@ -63,7 +89,7 @@ export function nextAnnotation(sessions: Session[], currentId?: string): Annotat
 /** The annotation before `currentId` in its group (wrapping), whatever its status. */
 export function previousAnnotation(sessions: Session[], currentId?: string): Annotation | undefined {
   const session = (currentId && sessions.find((s) => s.annotations.some((a) => a.id === currentId))) || sessions[0];
-  const list = session?.annotations ?? [];
+  const list = readingOrder(session);
   if (list.length === 0) return undefined;
   const i = currentId ? list.findIndex((a) => a.id === currentId) : 0;
   return list[(i - 1 + list.length) % list.length];
@@ -71,7 +97,7 @@ export function previousAnnotation(sessions: Session[], currentId?: string): Ann
 
 export function positionInSession(sessions: Session[], id: string): { index: number; total: number } | undefined {
   for (const s of sessions) {
-    const i = s.annotations.findIndex((a) => a.id === id);
+    const i = readingOrder(s).findIndex((a) => a.id === id);
     if (i >= 0) return { index: i + 1, total: s.annotations.length };
   }
   return undefined;
@@ -86,6 +112,16 @@ const kindColors: Record<Kind, [string, string]> = {
   added: ["#E8B04B", "#2a2618"],
   modified: ["#4daafc", "#1b2a3a"],
   removed: ["#f48771", "#3a2220"],
+};
+
+/** Text and surface per tag; the sidebar's are in sidebar.css. */
+const tagColors: Record<Tag, [string, string]> = {
+  security: ["#f48771", "#3a2220"],
+  "behavior-change": ["#d7a0f5", "#30223a"],
+  assumption: ["#E8B04B", "#2a2618"],
+  "edge-case": ["#4daafc", "#1b2a3a"],
+  tradeoff: ["#5cc8b8", "#1a302d"],
+  incomplete: ["#b8b8b8", "#2f2f2f"],
 };
 
 /** Encodes arguments for a `command:` link in trusted markdown. */
@@ -135,6 +171,10 @@ export function explanationMarkdown(
     if (opts.detailStale) {
       parts.push(`$(warning) ${t("The code changed after the detailed explanation.")} [${t("Regenerate")}](${commandUri("vergil.detail", a.id)})`);
     }
+  }
+  if (a.tags?.length) {
+    const tags = a.tags.map((x) => `<span style="color:${tagColors[x]?.[0] ?? "#9d9d9d"};background-color:${tagColors[x]?.[1] ?? "#2a2a2a"};">&nbsp;${tagLabel(x, t)}&nbsp;</span>`);
+    parts.push(`${tags.join(" ")} &nbsp; $(eye) **${escapeMd(a.check ?? "")}**`);
   }
   if (a.why) parts.push(`${label(t("Why"))} &nbsp; ${escapeMd(a.why)}`);
   else if (skippedNote(a, t)) parts.push(`$(info) ${escapeMd(skippedNote(a, t)!)}`);
@@ -202,6 +242,33 @@ export interface SidebarItem {
   state: ItemState;
   stateLabel: string;
   current: boolean;
+  tags: { id: Tag; label: string }[];
+  check?: string;
+  /** Why it is listed first without a tag: removed code, or a large change. */
+  reason?: string;
+}
+
+/** Which changes the sidebar lists. */
+export type Filter = "all" | "toRead" | "toVerify" | "stale";
+
+export function matches(a: Annotation, r: Resolved | undefined, filter: Filter): boolean {
+  switch (filter) {
+    case "toRead":
+      return a.status !== "approved";
+    case "toVerify":
+      return a.status !== "approved" && !!a.tags?.length;
+    case "stale":
+      return !!r && r.state !== "aligned";
+  }
+  return true;
+}
+
+/** The filters with how many changes they list. Alignment is known for every file only while its filter is on. */
+export function filterView(sessions: Session[], resolved: (a: Annotation) => Resolved | undefined, active: Filter, t: T): { id: Filter; label: string; active: boolean }[] {
+  const all = sessions.flatMap((s) => s.annotations);
+  const count = (f: Filter) => all.filter((a) => matches(a, resolved(a), f)).length;
+  const label = (f: Filter, name: string) => ({ id: f, label: f === "all" || (f === "stale" && active !== "stale") ? name : `${name} ${count(f)}`, active: f === active });
+  return [label("all", t("All")), label("toRead", t("To read")), label("toVerify", t("To verify")), label("stale", t("Not aligned"))];
 }
 
 export interface SidebarGroup {
@@ -211,6 +278,10 @@ export interface SidebarGroup {
   approved: number;
   total: number;
   items: SidebarItem[];
+  /** Low priority changes, folded; none while a filter is on. */
+  obvious?: { label: string; open: boolean; canApprove: boolean; items: SidebarItem[] };
+  /** Something is left to approve. */
+  canApprove: boolean;
 }
 
 export interface LineStep {
@@ -238,6 +309,8 @@ export type WebviewMessage =
   | { type: "ready" }
   | { type: "reveal"; id: string }
   | { type: "approve"; id: string }
+  | { type: "approveAll"; id: string; obvious: boolean }
+  | { type: "filter"; filter: Filter }
   | { type: "lines"; id: string }
   | { type: "step"; index: number }
   | { type: "ask"; question: string }
@@ -447,6 +520,7 @@ export interface SidebarState {
   quiz?: QuizView;
   current?: SidebarGroup;
   earlier: SidebarGroup[];
+  filters?: { id: Filter; label: string; active: boolean }[];
   lines?: LinesView;
   strings: Record<string, string>;
 }
@@ -463,6 +537,7 @@ export function sidebarGroups(
   resolved: (a: Annotation) => Resolved | undefined,
   currentId: string | undefined,
   t: T,
+  filter: Filter = "all",
 ): SidebarGroup[] {
   const labels: Record<ItemState, string> = {
     approved: t("approved"),
@@ -471,22 +546,37 @@ export function sidebarGroups(
     stale: t("not aligned"),
     changes: t("correction requested"),
   };
-  return sessions.map((s) => {
+  const item = (a: Annotation): SidebarItem => {
+    const current = a.id === currentId;
+    const state = itemState(a, resolved(a), current);
+    const file = a.anchor.file.split("/").pop() ?? a.anchor.file;
+    const tags = (a.tags ?? []).map((id) => ({ id, label: tagLabel(id, t) }));
+    const reason = a.priority !== "high" || tags.length ? undefined : a.kind === "removed" ? t("removed code") : t("large change");
+    return { id: a.id, symbol: a.anchor.symbol || t("(top level)"), file, kind: a.kind, state, stateLabel: labels[state], current, tags, check: a.check, reason };
+  };
+  return sessions.flatMap((s, i) => {
     const p = progress(s);
+    const shown = readingOrder(s).filter((a) => matches(a, resolved(a), filter));
+    if (i > 0 && shown.length === 0) return [];
+    const low = filter === "all" ? shown.filter((a) => a.priority === "low") : [];
     const date = s.startedAt ? new Date(s.startedAt).toLocaleString() : "";
-    return {
+    return [{
       id: s.id,
       title: s.title || t("Changes of {0}", date),
       caption: t("{0} of {1} changes approved", p.approved, p.total),
       approved: p.approved,
       total: p.total,
-      items: s.annotations.map((a) => {
-        const current = a.id === currentId;
-        const state = itemState(a, resolved(a), current);
-        const file = a.anchor.file.split("/").pop() ?? a.anchor.file;
-        return { id: a.id, symbol: a.anchor.symbol || t("(top level)"), file, kind: a.kind, state, stateLabel: labels[state], current };
-      }),
-    };
+      items: shown.filter((a) => !low.includes(a)).map(item),
+      obvious: low.length
+        ? {
+            label: low.length === 1 ? t("1 obvious change") : t("{0} obvious changes", low.length),
+            open: low.some((a) => a.id === currentId),
+            canApprove: bulkApproval(s, true).ids.length > 0,
+            items: low.map(item),
+          }
+        : undefined,
+      canApprove: bulkApproval(s, false).ids.length > 0,
+    }];
   });
 }
 
@@ -521,6 +611,9 @@ export function sidebarStrings(t: T): Record<string, string> {
     stale: t("The code changed after this explanation."),
     regenerate: t("Regenerate"),
     approve: t("Approve"),
+    approveAll: t("Approve all"),
+    nothingHere: t("Nothing here."),
+    filter: t("Filter"),
     noSteps: t("The detail model gave no line notes for this block."),
     connect: t("Connect an agent"),
     flows: t("Saved flows"),
@@ -832,6 +925,7 @@ export function requestMarkdown(s: Session, at: (a: Annotation) => { startLine: 
       const why = (a.why ?? "").replace(/\s+/g, " ").trim();
       const note = why ? "" : skippedNote(a, t);
       out.push(`- **${name}** (${kindLabel(a.kind, t).toLowerCase()}${where})${why ? `: ${why}` : note ? ` \u2014 _${note}_` : ""}`);
+      if (a.tags?.length) out.push(`  ${t("To verify ({0}):", a.tags.map((x) => tagLabel(x, t)).join(", "))} ${(a.check ?? "").replace(/\s+/g, " ").trim()}`);
       if (a.summary) out.push(`  ${t("What it does:")} ${a.summary.replace(/\s+/g, " ").trim()}`);
     }
     out.push("");

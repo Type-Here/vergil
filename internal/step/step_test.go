@@ -59,10 +59,10 @@ func start(t *testing.T, w *Waiter) func() Reply {
 func TestWaitForEveryAnswer(t *testing.T) {
 	s, w := setup(t)
 	reply := start(t, w)
-	s.SetStatus("ann_1", model.StatusChanges, "use a constant")
-	s.SetStatus("ann_2", model.StatusRead, "") // seen, not answered
+	s.SetStatus("ann_1", model.StatusChanges, "use a constant", "")
+	s.SetStatus("ann_2", model.StatusRead, "", "") // seen, not answered
 	time.Sleep(20 * time.Millisecond)
-	s.SetStatus("ann_2", model.StatusApproved, "")
+	s.SetStatus("ann_2", model.StatusApproved, "", "")
 	r := reply()
 	if r.Outcome != Corrections || len(r.Corrections) != 1 || !strings.Contains(r.Message(), "a.go (ann_1): use a constant") {
 		t.Fatalf("%+v", r)
@@ -71,9 +71,9 @@ func TestWaitForEveryAnswer(t *testing.T) {
 	if r, _ := w.Wait(context.Background(), turn); r.Outcome != Nothing {
 		t.Fatalf("again: %+v", r)
 	}
-	s.SetStatus("ann_1", model.StatusRead, "")
+	s.SetStatus("ann_1", model.StatusRead, "", "")
 	reply = start(t, w)
-	s.SetStatus("ann_1", model.StatusApproved, "")
+	s.SetStatus("ann_1", model.StatusApproved, "", "")
 	if r := reply(); r.Outcome != Approved {
 		t.Fatalf("%+v", r)
 	}

@@ -40,7 +40,9 @@ function item(it: SidebarItem): HTMLElement {
     "div",
     { class: `item${it.current ? " current" : ""}`, title: `${it.file} \u00b7 ${it.stateLabel}`, onclick: () => post({ type: "reveal", id: it.id }) },
     h("span", { class: `dot ${it.state}` }),
-    h("div", { class: "item-text" }, h("div", { class: "symbol" }, it.symbol), h("div", { class: "meta" }, `${it.file} \u00b7 ${it.stateLabel}`)),
+    h("div", { class: "item-text" }, h("div", { class: "symbol" }, it.symbol), h("div", { class: "meta" }, `${it.file} \u00b7 ${it.stateLabel}`, it.reason ? ` \u00b7 ${it.reason}` : undefined),
+      it.tags.length > 0 && h("div", { class: "tags" }, ...it.tags.map((x) => h("span", { class: `tag ${x.id}` }, x.label))),
+      it.check ? h("div", { class: "check-note" }, it.check) : undefined),
   );
   if (it.state !== "approved") {
     row.append(
@@ -72,12 +74,57 @@ function requestLinks(g: SidebarGroup): HTMLElement {
   return h(
     "span",
     { class: "request-links" },
+    ...(g.canApprove ? [h("a", { class: "link small-link", onclick: () => post({ type: "approveAll", id: g.id, obvious: false }) }, s.approveAll), " \u00b7 "] : []),
     h("a", { class: "link small-link", onclick: () => post({ type: "overview", id: g.id }) }, s.overview),
     " \u00b7 ",
     h("a", { class: "link small-link", onclick: () => post({ type: "exportRequest", id: g.id }) }, s.exportRequest),
     " \u00b7 ",
     h("a", { class: "link small-link", onclick: () => post({ type: "removeRequest", id: g.id }) }, s.remove),
   );
+}
+
+const obviousOpen = new Map<string, boolean>(); // the user's choice, by request
+
+function items(g: SidebarGroup): HTMLElement {
+  const s = state!.strings;
+  const box = h("div", { class: "items" }, ...g.items.map(item));
+  const low = g.obvious;
+  if (low) {
+    const d = h("details", { class: "obvious" });
+    d.open = obviousOpen.get(g.id) ?? low.open;
+    const summary = h("summary", {}, h("span", { class: "caption" }, low.label));
+    summary.addEventListener("click", () => obviousOpen.set(g.id, !d.open));
+    if (low.canApprove) {
+      summary.append(
+        " \u00b7 ",
+        h("a", {
+          class: "link small-link",
+          onclick: (e) => {
+            e.preventDefault(); // do not fold or unfold
+            e.stopPropagation();
+            post({ type: "approveAll", id: g.id, obvious: true });
+          },
+        }, s.approveAll),
+      );
+    }
+    d.append(summary, ...low.items.map(item));
+    box.append(d);
+  }
+  if (!g.items.length && !low) box.append(h("div", { class: "meta" }, s.nothingHere));
+  return box;
+}
+
+function filters(): HTMLElement | undefined {
+  const list = state!.filters;
+  if (!list?.length) return undefined;
+  const bar = h("div", { class: "filters" }, ...list.map((f) => {
+    const b = h("button", { class: `chip${f.active ? " on" : ""}`, onclick: () => post({ type: "filter", filter: f.id }) }, f.label);
+    b.setAttribute("aria-pressed", String(f.active));
+    return b;
+  }));
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", state!.strings.filter ?? "");
+  return bar;
 }
 
 function group(g: SidebarGroup, current: boolean): HTMLElement {
@@ -90,12 +137,12 @@ function group(g: SidebarGroup, current: boolean): HTMLElement {
       h("div", { class: "title" }, g.title),
       progressBar(g.approved, g.total),
       h("div", { class: "caption row" }, h("span", {}, g.caption), requestLinks(g)),
-      h("div", { class: "items" }, ...g.items.map(item)),
+      items(g),
     );
   }
   const details = h("details", { class: "group" });
   details.append(h("summary", {}, h("span", { class: "title small" }, g.title), h("span", { class: "caption" }, ` \u00b7 ${g.approved}/${g.total}`)));
-  details.append(h("div", { class: "items" }, ...g.items.map(item)), requestLinks(g));
+  details.append(items(g), requestLinks(g));
   return details;
 }
 
@@ -285,7 +332,7 @@ function listBody(): HTMLElement {
       : h("div", { class: "empty" }, h("p", {}, s.empty), h("button", { class: "primary", onclick: () => post({ type: "connect" }) }, s.connect));
     return h("div", {}, empty, flows());
   }
-  const out = h("div", {}, group(state!.current, true));
+  const out = h("div", {}, filters(), group(state!.current, true));
   if (state!.earlier.length) {
     out.append(h("div", { class: "label section" }, s.earlier), ...state!.earlier.map((g) => group(g, false)));
   }

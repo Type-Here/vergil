@@ -26,9 +26,11 @@ var Version = "dev"
 // BlockInput is what the main model writes for each changed declaration.
 // Everything else (lines, kind, hashes, edits) is computed here.
 type BlockInput struct {
-	File   string `json:"file" jsonschema:"path of the edited file, relative to the project root"`
-	Symbol string `json:"symbol,omitempty" jsonschema:"name of the function, method or type you added, modified or removed, as declared, e.g. OrderService.applyDiscount; for removed code its old name; empty for changes outside any declaration (imports, top-level statements)"`
-	Why    string `json:"why" jsonschema:"one or two sentences: why you made the change this way (the constraint you respected, the alternative you rejected)"`
+	File   string   `json:"file" jsonschema:"path of the edited file, relative to the project root"`
+	Symbol string   `json:"symbol,omitempty" jsonschema:"name of the function, method or type you added, modified or removed, as declared, e.g. OrderService.applyDiscount; for removed code its old name; empty for changes outside any declaration (imports, top-level statements)"`
+	Why    string   `json:"why" jsonschema:"one or two sentences: why you made the change this way (the constraint you respected, the alternative you rejected)"`
+	Tags   []string `json:"tags,omitempty" jsonschema:"leave out for most blocks: tag at most two blocks in the whole call, the ones where a wrong guess would cost the user most, and none if nothing stands out; at most two of: assumption (relies on something the code does not verify), edge-case (handles a boundary case, or leaves it out on purpose), security (auth, permissions, input validation, secrets), behavior-change (callers or users will notice), tradeoff (reasonable alternatives exist), incomplete (stub, temporary solution, known limit)"`
+	Check  string   `json:"check,omitempty" jsonschema:"required with tags: one concrete sentence on what the user should verify, in the language of the why"`
 }
 
 type AnnotateInput struct {
@@ -196,7 +198,7 @@ func (s *Server) Annotate(ctx context.Context, req *mcp.CallToolRequest, in Anno
 	}
 	blocks := make([]explain.Block, len(in.Blocks))
 	for i, b := range in.Blocks {
-		blocks[i] = explain.Block{File: b.File, Symbol: b.Symbol, Why: b.Why}
+		blocks[i] = explain.Block{File: b.File, Symbol: b.Symbol, Why: b.Why, Tags: b.Tags, Check: b.Check}
 	}
 	res, err := explain.Record(st, explain.Options{Now: now, Turn: turn, Language: language, RequireWhy: true}, blocks)
 	if err != nil {
@@ -270,6 +272,7 @@ func Instructions(language string) string {
 	return "Vergil shows the user why each code change was made, next to the code in their IDE. " +
 		"In every turn where you edit code, call annotate once, after your last edit and before your final reply. " +
 		"Write every why in " + lang + ". " +
+		"Tag (tags, check) at most two blocks per call, those the user most needs to verify; if several qualify, choose, and mention the rest in their why. " +
 		"If a message from Vergil sets an explanation level (essential or off), follow it: it can change from one turn to the next. " +
 		"When the user asks for a guided flow (/vergil:trace), explore the code, then call trace once with the whole flow, in the same language."
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { skippedNote, overviewView, requestMarkdown, vergilSharing, withVergilSharing, currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, checklist, emptyChecklists, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
+import { skippedNote, overviewView, requestMarkdown, vergilSharing, withVergilSharing, currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, bulkApproval, filterView, checklist, emptyChecklists, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -127,6 +127,55 @@ describe("sidebar", () => {
   test("passes only non-empty settings to the backend", () => {
     const values: Record<string, string> = { language: " Italian ", "detail.provider": "ollama", "detail.model": "" };
     expect(settingsEnv((k) => values[k])).toEqual({ VERGIL_LANGUAGE: "Italian", VERGIL_DETAIL_PROVIDER: "ollama" });
+  });
+});
+
+describe("priorities", () => {
+  const p = (id: string, over: Partial<Annotation>): Annotation => ({ ...ann(id, "s"), ...over });
+  const list = [
+    p("ann_01", { priority: "low", skipped: "trivial" }),
+    p("ann_02", { priority: "normal", status: "approved" }),
+    p("ann_03", { priority: "high", tags: ["assumption"], check: "Amounts are in *cents*" }),
+    p("ann_04", { priority: "high", kind: "removed", status: "read" }),
+    p("ann_05", { status: "changes" }), // no priority: an older backend
+  ];
+  const sessions = groupSessions(list);
+  const none = () => undefined;
+
+  test("lists what to verify first and folds the obvious changes", () => {
+    const g = sidebarGroups(sessions, none, undefined, fmt)[0]!;
+    expect(g.items.map((i) => i.id)).toEqual(["ann_03", "ann_04", "ann_02", "ann_05"]);
+    expect(g.items[0]).toMatchObject({ tags: [{ id: "assumption", label: "assumption" }], check: "Amounts are in *cents*", reason: undefined });
+    expect(g.items[1]!.reason).toBe("removed code");
+    expect(g.obvious).toMatchObject({ label: "1 obvious change", open: false, canApprove: true });
+    expect(sidebarGroups(sessions, none, "ann_01", fmt)[0]!.obvious!.open).toBe(true);
+    expect(nextAnnotation(sessions)?.id).toBe("ann_03"); // Next follows the list
+    expect(positionInSession(sessions, "ann_01")).toEqual({ index: 5, total: 5 });
+  });
+
+  test("filters", () => {
+    const stale = (a: Annotation) => ({ id: a.id, range: a.anchor.range, state: a.id === "ann_02" ? ("changed" as const) : ("aligned" as const) });
+    const ids = (f: "toRead" | "toVerify" | "stale") => sidebarGroups(sessions, stale, undefined, fmt, f)[0]!.items.map((i) => i.id);
+    expect(ids("toRead")).toEqual(["ann_03", "ann_04", "ann_05", "ann_01"]);
+    expect(ids("toVerify")).toEqual(["ann_03"]);
+    expect(ids("stale")).toEqual(["ann_02"]);
+    expect(filterView(sessions, stale, "toVerify", fmt).map((f) => f.label)).toEqual(["All", "To read 4", "To verify 1", "Not aligned"]);
+    const older = groupSessions([...list, { ...ann("ann_00", "old", "approved") }]);
+    expect(sidebarGroups(older, none, undefined, fmt, "toRead")).toHaveLength(1); // empty older requests are left out
+  });
+
+  test("approving all asks about tagged changes never opened", () => {
+    const all = bulkApproval(sessions[0]!, false);
+    expect(all.ids).toEqual(["ann_03", "ann_04", "ann_01"]); // not the one with a correction requested
+    expect(all.unopened.map((a) => a.id)).toEqual(["ann_03"]);
+    expect(bulkApproval(sessions[0]!, true)).toEqual({ ids: ["ann_01"], unopened: [] });
+  });
+
+  test("the card and the export show the tags and what to check", () => {
+    const md = explanationMarkdown({ ...list[2]!, why: "Simple" }, { state: "aligned", range: { startLine: 1, endLine: 2 } });
+    expect(md).toContain("**Amounts are in \\*cents\\***");
+    expect(md.indexOf("cents")).toBeLessThan(md.indexOf("Simple"));
+    expect(requestMarkdown(sessions[0]!, none, fmt)).toContain("To verify (assumption): Amounts are in *cents*");
   });
 });
 

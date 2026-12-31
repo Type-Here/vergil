@@ -119,6 +119,11 @@ type Annotation struct {
 	Kind      Kind      `json:"kind"`
 	Summary   string    `json:"summary,omitempty"` // generated on demand by the detail model
 	Why       string    `json:"why,omitempty"`
+	// Tags (Tag*) say what to check in the block, Check is the sentence that
+	// explains it; both are set or neither.
+	Tags     []string `json:"tags,omitempty"`
+	Check    string   `json:"check,omitempty"`
+	Priority Priority `json:"priority,omitempty"` // computed when saved
 	// Skipped tells why Why is empty: Vergil recorded the change itself
 	// (SkippedTrivial, SkippedAgent, SkippedOff, SkippedIgnored).
 	Skipped    string      `json:"skipped,omitempty"`
@@ -129,6 +134,8 @@ type Annotation struct {
 	QA         []QA        `json:"qa,omitempty"`      // questions asked in the line-by-line mode
 	Quizzes    []Quiz      `json:"quizzes,omitempty"` // oldest first
 	Status     Status      `json:"status"`
+	ApprovedAt time.Time   `json:"approvedAt,omitzero"`  // with StatusApproved
+	ApprovedBy string      `json:"approvedBy,omitempty"` // git's user.name
 	// Feedback is the correction the user asked for, with StatusChanges;
 	// FeedbackSent: the agent has received it.
 	Feedback     string `json:"feedback,omitempty"`

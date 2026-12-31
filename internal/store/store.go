@@ -176,6 +176,9 @@ func (s *Store) Prompts() ([]model.Prompt, error) {
 func (s *Store) Annotations() ([]model.Annotation, error) {
 	as, err := readAll[model.Annotation](s.dir("annotations"))
 	sort.Slice(as, func(i, j int) bool { return as[i].ID < as[j].ID })
+	for i := range as {
+		as[i] = as[i].WithPriority()
+	}
 	return as, err
 }
 
@@ -196,7 +199,7 @@ func (s *Store) Annotation(id string) (model.Annotation, error) {
 		return a, err
 	}
 	err = json.Unmarshal(b, &a)
-	return a, err
+	return a.WithPriority(), err
 }
 
 // DeleteAnnotations removes annotations by id and returns how many it
@@ -242,8 +245,8 @@ func (s *Store) StateTime(name string) (time.Time, error) {
 }
 
 // SetStatus updates the status of one annotation. The feedback is kept only
-// when the user asks for changes.
-func (s *Store) SetStatus(id string, st model.Status, feedback string) (model.Annotation, error) {
+// when the user asks for changes, who approved and when only while approved.
+func (s *Store) SetStatus(id string, st model.Status, feedback, by string) (model.Annotation, error) {
 	if !st.Valid() {
 		return model.Annotation{}, fmt.Errorf("invalid status %q", st)
 	}
@@ -253,6 +256,12 @@ func (s *Store) SetStatus(id string, st model.Status, feedback string) (model.An
 	}
 	if st != model.StatusChanges {
 		feedback = ""
+	}
+	switch {
+	case st != model.StatusApproved:
+		a.ApprovedAt, a.ApprovedBy = time.Time{}, ""
+	case a.Status != model.StatusApproved:
+		a.ApprovedAt, a.ApprovedBy = time.Now().UTC(), by
 	}
 	a.Status, a.Feedback, a.FeedbackSent = st, feedback, false
 	return a, s.SaveAnnotation(a)

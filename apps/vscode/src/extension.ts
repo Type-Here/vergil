@@ -18,6 +18,10 @@ import {
   positionInSession,
   settingsEnv,
   emptyChecklists,
+  bulkApproval,
+  filterView,
+  tagLabel,
+  type Filter,
   setupView,
   updateCommand,
   sidebarGroups,
@@ -120,6 +124,7 @@ class Vergil implements vscode.CodeLensProvider {
     | { source: { kind: "request"; id: string } | { kind: "file"; file: string; line: number }; kind: Overview["kind"]; title: string; loading: boolean; error?: string; data?: Overview }
     | undefined;
   private stepOn = false;
+  private filter: Filter = "all";
   /** Explanations already on screen or known at startup: step mode opens only new ones. */
   private seen: Set<string> | undefined;
   private flowThread: vscode.CommentThread | undefined;
@@ -209,6 +214,7 @@ class Vergil implements vscode.CodeLensProvider {
     const docs = new Set(vscode.window.visibleTextEditors.map((e) => e.document));
     for (const doc of vscode.workspace.textDocuments) docs.add(doc);
     await Promise.all([...docs].map((d) => this.resolveDocument(d)));
+    if (this.filter === "stale") await this.resolveClosed();
     await this.refreshTraces();
     await this.refreshSetup();
     await this.openNewStep();
@@ -589,11 +595,12 @@ class Vergil implements vscode.CodeLensProvider {
   }
 
   private sidebarState(): SidebarState {
-    const groups = sidebarGroups(this.sessions, (a) => this.resolvedOf(a), this.currentId, t);
+    const groups = sidebarGroups(this.sessions, (a) => this.resolvedOf(a), this.currentId, t, this.filter);
     const state: SidebarState = {
       step: stepView(this.stepOn, this.sessions, this.currentId, t),
       mode: "list", current: groups[0], earlier: groups.slice(1), strings: sidebarStrings(t), traces: traceItems(this.traces, t),
       connected: !!this.setup?.agents.some((a) => a.connected) || !!this.devPluginDir(),
+      filters: this.annotations.size ? filterView(this.sessions, (a) => this.resolvedOf(a), this.filter, t) : undefined,
       checklists: this.setup && emptyChecklists(this.setup, t),
     };
     if (this.flow) {
@@ -722,7 +729,9 @@ class Vergil implements vscode.CodeLensProvider {
           ? `$(warning) ${t("Vergil: code changed since the explanation")}`
           : a.status === "approved"
             ? `$(pass-filled) ${t("Vergil: approved")}`
-            : a.why
+            : a.tags?.length
+              ? `$(eye) ${t("Vergil: to verify ({0})", a.tags.map((x) => tagLabel(x, t)).join(", "))}`
+              : a.why
               ? t("Vergil: explanation ready")
               : t("Vergil: change to review");
       lenses.push(new vscode.CodeLens(at, { title, command: "vergil.toggle", arguments: [a.id] }));
@@ -741,6 +750,13 @@ class Vergil implements vscode.CodeLensProvider {
         return this.reveal(m.id);
       case "approve":
         return this.setStatus(m.id, "approved");
+      case "approveAll":
+        return this.approveAll(m.id, m.obvious);
+      case "filter":
+        this.filter = m.filter;
+        if (m.filter === "stale") await this.resolveClosed();
+        this.updateViews();
+        return;
       case "lines":
         return this.openLines(m.id);
       case "regenerate":
@@ -1294,6 +1310,47 @@ class Vergil implements vscode.CodeLensProvider {
     const doc = a && vscode.workspace.textDocuments.find((d) => this.relPath(d.uri) === a.anchor.file);
     if (a && doc) this.render(a.anchor.file, doc);
     this.updateViews();
+  }
+
+  /** Approves what is left of a request, or only its obvious changes. */
+  private async approveAll(sessionId: string, obvious: boolean): Promise<void> {
+    const s = this.sessions.find((x) => x.id === sessionId);
+    if (!s) return;
+    const { ids, unopened } = bulkApproval(s, obvious);
+    if (ids.length === 0) return;
+    if (unopened.length) {
+      const read = t("Read them first");
+      const all = t("Approve all");
+      const choice = await vscode.window.showWarningMessage(
+        unopened.length === 1 ? t("1 change to verify was never opened. Approve everything anyway?") : t("{0} changes to verify were never opened. Approve everything anyway?", unopened.length),
+        { modal: true, detail: unopened.map((a) => `${a.anchor.symbol || a.anchor.file}: ${a.check ?? ""}`).join("\n") },
+        read,
+        all,
+      );
+      if (choice === read) return this.reveal(unopened[0]!.id);
+      if (choice !== all) return;
+    }
+    try {
+      for (const a of await this.backend.setStatuses(ids, "approved")) this.annotations.set(a.id, a);
+      this.regroup();
+    } catch (e) {
+      void vscode.window.showErrorMessage(t("Vergil: could not update the explanation ({0})", message(e)));
+    }
+    await this.rerender();
+  }
+
+  /** Locates the explanations of files that are not open, for the "not aligned" filter. */
+  private async resolveClosed(): Promise<void> {
+    const open = new Set(vscode.workspace.textDocuments.map((d) => this.relPath(d.uri)));
+    const files = new Set([...this.annotations.values()].map((a) => a.anchor.file).filter((f) => !open.has(f)));
+    for (const file of files) {
+      try {
+        const text = await fs.promises.readFile(this.absUri(file).fsPath, "utf8").catch(() => ""); // deleted: nothing is found
+        this.resolved.set(file, new Map((await this.backend.resolve(file, text)).map((r) => [r.id, r])));
+      } catch (e) {
+        this.log.appendLine(`resolve ${file} failed: ${message(e)}`);
+      }
+    }
   }
 
   async reveal(id: string, preserveFocus = false): Promise<void> {

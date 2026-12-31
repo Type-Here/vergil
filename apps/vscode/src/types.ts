@@ -71,6 +71,10 @@ export interface Annotation {
   /** Generated on demand by the detail model; absent until then. */
   summary?: string;
   why?: string;
+  /** What to check in the block (at most two), explained by `check`. */
+  tags?: Tag[];
+  check?: string;
+  priority?: Priority;
   /** Why `why` is empty: Vergil recorded the change itself. */
   skipped?: Skipped;
   related?: Related[];
@@ -79,10 +83,16 @@ export interface Annotation {
   detail?: DetailInfo;
   qa?: QA[];
   status: Status;
+  approvedAt?: string;
+  approvedBy?: string;
   quizzes?: Quiz[];
   /** The correction the user asked for, with status "changes". */
   feedback?: string;
 }
+
+export type Tag = "assumption" | "edge-case" | "security" | "behavior-change" | "tradeoff" | "incomplete";
+/** Computed by the backend: tagged, removed or large blocks are high, obvious ones low. */
+export type Priority = "high" | "normal" | "low";
 
 export type Skipped = "trivial" | "agent" | "off" | "ignored";
 

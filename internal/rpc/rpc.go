@@ -6,6 +6,7 @@
 //	annotations/list      {}                    -> Annotation[]
 //	anchors/resolve       {file, text}          -> Resolved[] (annotations of file, located in text)
 //	annotations/setStatus {id, status}          -> Annotation
+//	annotations/setStatus {ids, status}         -> Annotation[] (those that still exist)
 package rpc
 
 import (
@@ -15,6 +16,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -319,8 +322,43 @@ type resolveParams struct {
 
 type statusParams struct {
 	ID       string       `json:"id"`
+	IDs      []string     `json:"ids"` // instead of id: all of them, no feedback
 	Status   model.Status `json:"status"`
 	Feedback string       `json:"feedback"` // with status "changes"
+}
+
+func (h *Handler) setStatus(p statusParams) (any, error) {
+	by := ""
+	if p.Status == model.StatusApproved {
+		by = gitUser(h.Store.Root)
+	}
+	if p.ID != "" {
+		a, err := h.Store.SetStatus(p.ID, p.Status, strings.TrimSpace(p.Feedback), by)
+		return a, err
+	}
+	out := []model.Annotation{}
+	for _, id := range p.IDs {
+		a, err := h.Store.SetStatus(id, p.Status, "", by)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // removed meanwhile, e.g. from another window
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+// gitUser is the name the user signs commits with, "" when git has none.
+func gitUser(root string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "config", "user.name").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 var errInvalidParams = errors.New("invalid params")
@@ -500,13 +538,13 @@ func (h *Handler) call(method string, params json.RawMessage) (any, error) {
 		return a, err
 	case "annotations/setStatus":
 		var p statusParams
-		if json.Unmarshal(params, &p) != nil || p.ID == "" || !p.Status.Valid() {
+		if json.Unmarshal(params, &p) != nil || (p.ID == "") == (len(p.IDs) == 0) || !p.Status.Valid() {
 			return nil, errInvalidParams
 		}
-		if p.Status == model.StatusChanges && strings.TrimSpace(p.Feedback) == "" {
+		if p.Status == model.StatusChanges && (strings.TrimSpace(p.Feedback) == "" || p.ID == "") {
 			return nil, errInvalidParams
 		}
-		return h.Store.SetStatus(p.ID, p.Status, strings.TrimSpace(p.Feedback))
+		return h.setStatus(p)
 	case "step/get":
 		return StepMode{step.Enabled(h.Store)}, nil
 	case "step/set":

@@ -15,6 +15,8 @@ In every turn where you changed code with Edit or Write, call `annotate` **once*
 - `symbol`: its name as declared, qualified when useful (e.g. `OrderService.applyDiscount`). For removed code, its old name. Leave it empty for changes outside any declaration (imports, top-level statements), new files included: one empty-symbol block per file covers all of them.
 - `why`: one or two sentences on why you made the change this way: the constraint you respected, the alternative you rejected. Not what the code does: the user can read that.
 
+- `tags` and `check`: for at most two blocks per call, the ones where a wrong guess would cost the user most; none if nothing stands out. If several qualify, choose, and mention the rest in their why. At most two tags per block: `assumption` (relies on something the code does not verify), `edge-case` (handles a boundary case, or leaves it out on purpose), `security`, `behavior-change` (callers or users will notice), `tradeoff` (reasonable alternatives exist), `incomplete` (stub, temporary solution, known limit). `check` is one concrete sentence on what to verify.
+
 Vergil works out the lines, whether each block was added, modified or removed, and which edits it explains. Do not send line numbers.
 
 If `annotate` reports blocks it could not save, fix only those and call it again with them. Unless Vergil sets another explanation level, do not skip small changes.

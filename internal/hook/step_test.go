@@ -71,7 +71,7 @@ func TestStepMode(t *testing.T) {
 		s.SaveAnnotation(a)
 		go func() {
 			time.Sleep(200 * time.Millisecond)
-			s.SetStatus("ann_1", st, text)
+			s.SetStatus("ann_1", st, text, "")
 		}()
 	}
 	answer(model.StatusApproved, "")
@@ -98,7 +98,7 @@ func TestStepMode(t *testing.T) {
 		t.Fatalf("held by stop: %s", out)
 	}
 	// Asked after the turn ended: delivered once, with the next request.
-	s.SetStatus("ann_1", model.StatusChanges, "return 5")
+	s.SetStatus("ann_1", model.StatusChanges, "return 5", "")
 	if out := run("prompt", "", ""); !strings.Contains(out, "return 5") {
 		t.Fatalf("leftover: %s", out)
 	}

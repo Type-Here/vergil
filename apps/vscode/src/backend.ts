@@ -226,6 +226,11 @@ export class Backend {
     return this.request("annotations/setStatus", { id, status, feedback });
   }
 
+  /** Returns the updated ones; explanations removed meanwhile are left out. */
+  setStatuses(ids: string[], status: Status): Promise<Annotation[]> {
+    return this.request("annotations/setStatus", { ids, status });
+  }
+
   /** Writes a new comprehension question with the detail model (seconds). */
   quiz(id: string): Promise<Annotation> {
     return this.request("annotations/quiz", { id });

@@ -707,3 +707,78 @@ button.choice.dim {
 .request-links {
   white-space: nowrap;
 }
+
+/* priorities */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+button.chip {
+  min-height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+button.chip.on {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+.tag {
+  --tag: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 3px;
+  color: var(--tag);
+  border: 1px solid var(--tag);
+}
+.tag.security {
+  --tag: var(--vscode-charts-red, #f48771);
+}
+.tag.behavior-change {
+  --tag: var(--vscode-charts-purple, #d7a0f5);
+}
+.tag.assumption {
+  --tag: var(--accent);
+}
+.tag.edge-case {
+  --tag: var(--vscode-charts-blue, #4daafc);
+}
+.tag.tradeoff {
+  --tag: var(--vscode-charts-green, #5cc8b8);
+}
+.check-note {
+  font-size: 12px;
+  line-height: 17px;
+  margin-top: 3px;
+}
+details.obvious {
+  margin-top: 6px;
+}
+details.obvious summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+details.obvious .small-link {
+  margin-top: 0;
+}
+.current-group .caption.row {
+  flex-wrap: wrap;
+}
+.item:has(.tags) {
+  align-items: flex-start;
+}
+.item:has(.tags) .dot {
+  margin-top: 3px;
+}
