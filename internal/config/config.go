@@ -35,7 +35,15 @@ type Config struct {
 	// Explanations: which changes the agent explains (ExplainAlways,
 	// ExplainEssential, ExplainOff). Unknown values count as ExplainAlways.
 	Explanations string `json:"explanations,omitempty"`
-	Detail       Detail `json:"detail,omitempty"`
+	// WhysToAgent: "on" gives the agent the approved whys of the code it
+	// edits, and the why tool. Off by default.
+	WhysToAgent string `json:"whysToAgent,omitempty"`
+	Detail      Detail `json:"detail,omitempty"`
+}
+
+// TellsWhys reports whether saved whys go back to the agent.
+func (c Config) TellsWhys() bool {
+	return strings.EqualFold(strings.TrimSpace(c.WhysToAgent), "on")
 }
 
 // Explanation levels.
@@ -133,6 +141,7 @@ type field struct {
 var fields = []field{
 	{"language", func(c *Config) *string { return &c.Language }, func(c *Config) string { return c.Language }},
 	{"explanations", func(c *Config) *string { return &c.Explanations }, func(c *Config) string { return c.Explanations }},
+	{"whysToAgent", func(c *Config) *string { return &c.WhysToAgent }, func(c *Config) string { return c.WhysToAgent }},
 	{"detail.provider", func(c *Config) *string { return &c.Detail.Provider }, func(c *Config) string { return c.Detail.Provider }},
 	{"detail.model", func(c *Config) *string { return &c.Detail.Model }, func(c *Config) string { return c.Detail.Model }},
 	{"detail.baseUrl", func(c *Config) *string { return &c.Detail.BaseURL }, func(c *Config) string { return c.Detail.BaseURL }},
@@ -143,6 +152,7 @@ var fields = []field{
 var envNames = map[string]string{
 	"language":         "VERGIL_LANGUAGE",
 	"explanations":     "VERGIL_EXPLANATIONS",
+	"whysToAgent":      "VERGIL_WHYS_TO_AGENT",
 	"detail.provider":  "VERGIL_DETAIL_PROVIDER",
 	"detail.model":     "VERGIL_DETAIL_MODEL",
 	"detail.baseUrl":   "VERGIL_DETAIL_BASE_URL",

@@ -2,6 +2,7 @@
 package hook
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -251,7 +252,18 @@ func PreToolUse(r io.Reader, w io.Writer) error {
 	}
 	alive(p, s)
 	if p.ToolName == "Edit" || p.ToolName == "Write" || p.ToolName == "apply_patch" {
-		return stepGate(p, s, w)
+		var gate bytes.Buffer
+		if err := stepGate(p, s, &gate); err != nil {
+			return err
+		}
+		if gate.Len() > 0 { // refused: the whys can wait for the edit that is made
+			_, err := w.Write(gate.Bytes())
+			return err
+		}
+		if text := tellWhys(p, s, time.Now()); text != "" {
+			return addContext(w, "PreToolUse", text)
+		}
+		return nil
 	}
 	if p.ToolName != "Bash" || p.ToolUseID == "" {
 		return nil

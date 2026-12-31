@@ -259,6 +259,10 @@ export class Backend {
     return this.request("explanations/set", { level });
   }
 
+  setWhysToAgent(enabled: boolean): Promise<{ enabled: boolean }> {
+    return this.request("whysToAgent/set", { enabled });
+  }
+
   stepMode(): Promise<{ enabled: boolean }> {
     return this.request("step/get");
   }

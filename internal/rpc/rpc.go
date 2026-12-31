@@ -593,6 +593,18 @@ func (h *Handler) call(method string, params json.RawMessage) (any, error) {
 			return nil, errInvalidParams
 		}
 		return p, step.Set(h.Store, p.Enabled)
+	case "whysToAgent/set":
+		var p struct {
+			Enabled bool `json:"enabled"`
+		}
+		if json.Unmarshal(params, &p) != nil {
+			return nil, errInvalidParams
+		}
+		value := "off" // written out: it must win over the user file
+		if p.Enabled {
+			value = "on"
+		}
+		return p, config.SetProject(h.Store.Root, "whysToAgent", value)
 	case "explanations/set":
 		var p struct {
 			Level string `json:"level"`

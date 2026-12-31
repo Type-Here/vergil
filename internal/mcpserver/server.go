@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/Type-Here/vergil/internal/signals"
 	"github.com/Type-Here/vergil/internal/store"
 	"github.com/Type-Here/vergil/internal/trace"
+	"github.com/Type-Here/vergil/internal/whys"
 )
 
 // Version is set by cmd/vergil.
@@ -254,6 +256,34 @@ func (s *Server) Trace(ctx context.Context, req *mcp.CallToolRequest, in trace.I
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: msg.String()}}}, nil, nil
 }
 
+// WhyInput asks for saved explanations.
+type WhyInput struct {
+	File    string   `json:"file" jsonschema:"path of the file, relative to the project root"`
+	Symbols []string `json:"symbols,omitempty" jsonschema:"functions, methods or types to look up, e.g. OrderService.checkout; empty for the whole file"`
+}
+
+// Why returns the saved explanations of a file.
+func (s *Server) Why(ctx context.Context, req *mcp.CallToolRequest, in WhyInput) (*mcp.CallToolResult, any, error) {
+	st, _ := s.project(req)
+	mark(st, req, s.Now(), signals.MCP)
+	rel := st.Rel(in.File)
+	if strings.TrimSpace(in.File) == "" || !store.Inside(rel) {
+		return nil, nil, fmt.Errorf("file must be a path inside the project")
+	}
+	b, err := os.ReadFile(st.Abs(rel))
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not read %s", rel)
+	}
+	all, err := st.Annotations()
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not read the explanations: %w", err)
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: whys.Answer(rel, string(b), in.Symbols, all)}}}, nil, nil
+}
+
+const whyDescription = "Read why existing code is the way it is: the explanations saved when it was written, with whether the user approved them " +
+	"and whether the code changed since. Use it before changing code whose design is not obvious, or when the user asks why something is there."
+
 const traceDescription = "Record a guided flow through the code (for /vergil:trace): a graph of steps, each a function, method or type " +
 	"with one or two sentences, and branches where the flow splits (each next step with its condition). " +
 	"Give symbols and the text of branch lines, never line numbers: lines are computed and every symbol is verified."
@@ -311,5 +341,12 @@ func New(st *store.Store, cfg config.Config) *mcp.Server {
 		Description: traceDescription,
 		Annotations: &mcp.ToolAnnotations{Title: "Record a guided flow", DestructiveHint: &no, IdempotentHint: true, OpenWorldHint: &no},
 	}, srv.Trace)
+	if cfg.TellsWhys() {
+		mcp.AddTool(m, &mcp.Tool{
+			Name:        "why",
+			Description: whyDescription,
+			Annotations: &mcp.ToolAnnotations{Title: "Read why the code is this way", ReadOnlyHint: true, OpenWorldHint: &no},
+		}, srv.Why)
+	}
 	return m
 }

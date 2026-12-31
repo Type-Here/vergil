@@ -333,6 +333,7 @@ export type WebviewMessage =
   | { type: "overviewItem"; index: number }
   | { type: "overviewRegenerate" }
   | { type: "setQuiz"; on: boolean }
+  | { type: "whysToAgent"; on: boolean }
   | { type: "sharing"; shared: boolean }
   | { type: "quiz"; id: string }
   | { type: "quizAnswer"; choice: number }
@@ -924,6 +925,7 @@ export function setupView(
   }
   const lang = st.language.value || t("the language you write to the agent in");
   const detail = st.detailProvider.value === "off" ? t("off") : `${st.detailProvider.value} \u00b7 ${st.detailModel.value || "?"}`;
+  const whys = st.whysToAgent?.value === "on";
   const settings: SetupRow[] = [
     { label: t("Language"), value: lang, note: sourceLabel(st.language.source, t) },
     {
@@ -943,6 +945,12 @@ export function setupView(
       value: opts.step ? t("on") : t("off"),
       note: t("the agent stops after each change"),
       action: { label: opts.step ? t("Turn off") : t("Turn on"), message: { type: "stepMode", on: !opts.step } },
+    },
+    {
+      label: t("Whys to the agent"),
+      value: whys ? t("on") : t("off"),
+      note: t("approved whys of the code it is changing"),
+      action: { label: whys ? t("Turn off") : t("Turn on"), message: { type: "whysToAgent", on: !whys } },
     },
     {
       label: t("Quiz me"),

@@ -149,6 +149,7 @@ export interface SetupStatus {
   root: string;
   language: SetupSetting;
   explanations: SetupSetting;
+  whysToAgent?: SetupSetting;
   detailProvider: SetupSetting;
   detailModel: SetupSetting;
   userFile: string;

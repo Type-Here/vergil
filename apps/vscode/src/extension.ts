@@ -429,6 +429,18 @@ class Vergil implements vscode.CodeLensProvider {
     }
   }
 
+  /** Whether the agent gets the approved whys of the code it edits. */
+  private async setWhysToAgent(on: boolean): Promise<void> {
+    try {
+      await this.backend.setWhysToAgent(on);
+    } catch (e) {
+      void vscode.window.showErrorMessage(t("Vergil: could not change the setting ({0})", message(e)));
+      return;
+    }
+    await this.refreshSetup();
+    if (on) void vscode.window.showInformationMessage(t("Vergil: on from the next edit. Restart the agent to give it the why tool too."));
+  }
+
   private connectPoll: ReturnType<typeof setInterval> | undefined;
 
   /**
@@ -820,6 +832,8 @@ class Vergil implements vscode.CodeLensProvider {
         return this.openOverviewItem(m.index);
       case "overviewRegenerate":
         return this.loadOverview(true);
+      case "whysToAgent":
+        return this.setWhysToAgent(m.on);
       case "setQuiz":
         await vscode.workspace.getConfiguration("vergil").update("quiz", m.on, vscode.ConfigurationTarget.Global);
         return this.rerender();

@@ -118,6 +118,8 @@ More ways to read the code:
 
 The level is read at every request, so changing it needs no restart. Whatever Claude skips, Vergil still lists in the sidebar, marked as not explained, with *Line by line* (and *Quiz me*, when on) available. In step mode every change is explained.
 
+**Whys to the agent.** Off by default. When on (*Whys to the agent* in the sidebar's Setup, or `"whysToAgent": "on"` in the configuration file), an edit that changes a block with a "why" you approved hands that "why" to the agent, so it can notice when it is undoing a decision. Only whys that still match the code exactly, never those of the same session, at most four per edit and once per function and session; the edit is never blocked. In Claude Code the note arrives with the result of the edit, so the agent corrects it afterwards. The agent also gets a `why` tool to read the saved explanations of a file before changing it, after a restart; in Codex the tool needs the setting in the user's configuration file, since its server starts outside the project.
+
 **Detailed explanations.** The *Explain in detail* link in an explanation asks a cheap model for a summary and a line-by-line walkthrough of the block. That model reads only the code, the recorded diff and the saved "why" from disk: nothing from Claude's conversation. Providers:
 
 | Provider | What it uses | Default model |

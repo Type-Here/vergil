@@ -65,6 +65,15 @@ func (f *File) Symbol(line int) string {
 // declarations around it, by name, and those without a declaration that
 // cover it. Imports, comments and spacing recorded without a why are left out.
 func (f *File) At(line int) []Entry {
+	return f.entries(func(r model.Range) bool { return contains(r, line) })
+}
+
+// All returns the explanations of the whole file whose code is still there.
+func (f *File) All() []Entry {
+	return f.entries(func(model.Range) bool { return true })
+}
+
+func (f *File) entries(wanted func(model.Range) bool) []Entry {
 	out := []Entry{}
 	for _, a := range f.anns {
 		if a.Skipped == model.SkippedTrivial {
@@ -72,7 +81,7 @@ func (f *File) At(line int) []Entry {
 		}
 		loc := anchor.Locate(f.text, a.Anchor)
 		if d, ok := f.decl(a); ok {
-			if contains(anchor.WithLead(f.lines, d.Range), line) {
+			if wanted(anchor.WithLead(f.lines, d.Range)) {
 				if loc.State != anchor.Aligned || a.Kind == model.KindRemoved {
 					loc = anchor.Result{Range: d.Range, State: anchor.Changed}
 				}
@@ -87,7 +96,7 @@ func (f *File) At(line int) []Entry {
 			byText.Symbol = ""
 			loc = anchor.Locate(f.text, byText)
 		}
-		if a.Kind != model.KindRemoved && a.Anchor.ContentHash != "" && loc.State != anchor.Lost && contains(loc.Range, line) {
+		if a.Kind != model.KindRemoved && a.Anchor.ContentHash != "" && loc.State != anchor.Lost && wanted(loc.Range) {
 			out = append(out, Entry{a, loc.Range, loc.State})
 		}
 	}

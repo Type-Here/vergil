@@ -249,6 +249,9 @@ describe("setup", () => {
     expect(v.settings[0]).toMatchObject({ value: "the language you write to the agent in", note: "default" });
     expect(v.settings[1]).toMatchObject({ label: "Explanations", value: "every change", action: { message: { type: "explanations" } } });
     expect(v.settings[2]).toMatchObject({ value: "claude \u00b7 haiku", action: { message: { type: "testDetail" } } });
+    const whys = (v: ReturnType<typeof setupView>) => v.settings.find((r) => r.label === "Whys to the agent");
+    expect(whys(v)).toMatchObject({ value: "off", action: { message: { type: "whysToAgent", on: true } } });
+    expect(whys(setupView(status({ whysToAgent: { value: "on", source: "project file" } }), fmt))).toMatchObject({ value: "on", action: { message: { on: false } } });
     const essential = setupView(status({ explanations: { value: "essential", source: "project file" } }), fmt);
     expect(essential.settings[1]).toMatchObject({ value: "only what is not obvious", note: "project file" });
   });

@@ -266,5 +266,9 @@
   "approved by {0} on {1}": "approvata da {0} il {1}",
   "approved on {0}": "approvata il {0}",
   "the code changed since": "il codice \u00e8 cambiato da allora",
-  "{0} explanations, newest first": "{0} spiegazioni, dalla pi\u00f9 recente"
+  "{0} explanations, newest first": "{0} spiegazioni, dalla pi\u00f9 recente",
+  "Whys to the agent": "Motivi all'agente",
+  "approved whys of the code it is changing": "i perch\u00e9 approvati del codice che sta modificando",
+  "Vergil: could not change the setting ({0})": "Vergil: impossibile cambiare l'impostazione ({0})",
+  "Vergil: on from the next edit. Restart the agent to give it the why tool too.": "Vergil: attivo dalla prossima modifica. Riavvia l'agente per dargli anche lo strumento why."
 }

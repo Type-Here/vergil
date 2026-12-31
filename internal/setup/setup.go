@@ -80,6 +80,7 @@ type Status struct {
 	Root           string  `json:"root"`
 	Language       Setting `json:"language"`
 	Explanations   Setting `json:"explanations"`
+	WhysToAgent    Setting `json:"whysToAgent"` // "on" or "off"
 	DetailProvider Setting `json:"detailProvider"`
 	DetailModel    Setting `json:"detailModel"`
 	UserFile       string  `json:"userFile"`
@@ -109,6 +110,7 @@ func Read(root, version string, env Env) Status {
 		Root:           root,
 		Language:       Setting{c.Language, src.Of("language")},
 		Explanations:   Setting{c.Level(), src.Of("explanations")},
+		WhysToAgent:    Setting{onOff(c.TellsWhys()), src.Of("whysToAgent")},
 		DetailProvider: Setting{c.Detail.Provider, src.Of("detail.provider")},
 		DetailModel:    Setting{c.Detail.Model, src.Of("detail.model")},
 		UserFile:       config.UserFile(),
@@ -228,6 +230,13 @@ func codexVersion(home string) string {
 		}
 	}
 	return best
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
 }
 
 func onPath(env Env, cmd string) bool {
