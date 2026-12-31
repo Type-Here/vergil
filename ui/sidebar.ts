@@ -1,6 +1,6 @@
 // Sidebar webview: renders the state the extension sends and reports clicks.
 // It holds no logic: everything it shows is computed in logic.ts.
-import type { HistoryView, Checklist, LinesView, MapNode, OverviewView, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, StepView, QuizView, TraceView, WebviewMessage } from "../logic";
+import type { HistoryView, Checklist, LinesView, MapNode, OverviewView, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, StepView, QuizView, TraceView, WebviewMessage } from "./logic";
 
 declare function acquireVsCodeApi(): { postMessage(msg: unknown): void };
 

@@ -42,6 +42,8 @@ Everything except the editor UI lives in one Go binary, `vergil` (`mcp`, `hook`,
 | `.claude-plugin/` | Plugin marketplace manifest: this repository is a Claude Code marketplace |
 | `scripts/`, `.github/workflows/` | Version check, notices, VSIX packaging, CI and release workflows |
 | `apps/vscode/` | VS Code extension (TypeScript, thin client) |
+| `apps/jetbrains/` | JetBrains plugin (Kotlin, thin client), in progress |
+| `ui/` | Sidebar and view logic shared by both |
 | `examples/demo-repo/` | Small project to try everything end to end |
 | `spikes/` | Throwaway prototypes used to validate assumptions |
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { skippedNote, overviewView, requestMarkdown, vergilSharing, withVergilSharing, currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, historyView, bulkApproval, filterView, checklist, emptyChecklists, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
-import type { Annotation } from "./types";
+import { skippedNote, overviewView, requestMarkdown, vergilSharing, withVergilSharing, currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, historyView, bulkApproval, filterView, checklist, emptyChecklists, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "../../../ui/logic";
+import type { Annotation } from "../../../ui/types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
   return {
@@ -228,7 +228,7 @@ describe("codex", () => {
 });
 
 describe("setup", () => {
-  const status = (over: Partial<import("./types").SetupStatus> = {}): import("./types").SetupStatus => ({
+  const status = (over: Partial<import("../../../ui/types").SetupStatus> = {}): import("../../../ui/types").SetupStatus => ({
     version: "0.1.0", root: "/p", userFile: "/u.json", projectFile: "/p/.vergil/config.json",
     language: { value: "", source: "default" },
     explanations: { value: "always", source: "default" },
@@ -272,8 +272,8 @@ describe("setup", () => {
 
 describe("agent checklist", () => {
   const steps = (...states: ("ok" | "wait" | "fail")[]) => (["plugin", "hook", "mcp", "explained"] as const).slice(0, states.length).map((id, i) => ({ id, state: states[i]! }));
-  const agent = (over: Partial<import("./types").SetupAgent>): import("./types").SetupAgent => ({ id: "claude", name: "Claude Code", cli: true, connected: true, version: "0.1.0", ...over });
-  const view = (a: import("./types").SetupAgent) =>
+  const agent = (over: Partial<import("../../../ui/types").SetupAgent>): import("../../../ui/types").SetupAgent => ({ id: "claude", name: "Claude Code", cli: true, connected: true, version: "0.1.0", ...over });
+  const view = (a: import("../../../ui/types").SetupAgent) =>
     setupView({ version: "0.1.0", root: "/p", userFile: "", projectFile: "", language: { value: "", source: "default" }, explanations: { value: "always", source: "default" }, detailProvider: { value: "off", source: "default" }, detailModel: { value: "", source: "default" }, agents: [a] }, fmt);
 
   test("says what to do next until the first explanation", () => {
@@ -290,7 +290,7 @@ describe("agent checklist", () => {
   test("the empty list leaves out waiting agents once one works", () => {
     const done = agent({ steps: steps("ok", "ok", "ok", "ok") });
     const waiting = agent({ id: "codex", name: "Codex CLI", steps: steps("ok", "wait", "wait", "wait") });
-    const st = (...agents: import("./types").SetupAgent[]) => ({ root: "/p", agents }) as import("./types").SetupStatus;
+    const st = (...agents: import("../../../ui/types").SetupAgent[]) => ({ root: "/p", agents }) as import("../../../ui/types").SetupStatus;
     expect(emptyChecklists(st(agent({ steps: waiting.steps }), waiting), fmt)).toHaveLength(2);
     expect(emptyChecklists(st(done, waiting), fmt)).toEqual([]);
     expect(emptyChecklists(st(done, { ...waiting, problem: "hooksSilent" }), fmt)).toHaveLength(1);
@@ -312,7 +312,7 @@ describe("flows", () => {
     anchor: { file: `src/${symbol}.ts`, symbol, range: { startLine: 3, endLine: 9 } }, range: { startLine: 3, endLine: 9 },
   });
   // s1 -> s2 -> {valid: s3 -> s5, expired: s4 -> s5}: two paths join at s5.
-  const tr: import("./types").Trace = {
+  const tr: import("../../../ui/types").Trace = {
     id: "trc_1", title: "Checkout", query: "checkout", source: "agent", entry: "s1",
     steps: [
       step("s1", "checkout", [{ to: "s2" }]),

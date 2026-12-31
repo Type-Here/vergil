@@ -11,34 +11,24 @@ import {
   codexInstallCommand,
   explanationMarkdown,
   groupSessions,
-  lineSteps,
   nextAnnotation,
   parseVersion,
   previousAnnotation,
   positionInSession,
   settingsEnv,
-  emptyChecklists,
   bulkApproval,
-  filterView,
   tagLabel,
   type Filter,
-  setupView,
   updateCommand,
-  sidebarGroups,
-  sidebarStrings,
   traceCardMarkdown,
   traceCommand,
   requestMarkdown,
   vergilSharing,
   withVergilSharing,
   currentQuiz,
-  quizView,
   awaiting,
-  stepView,
-  traceItems,
   traceMap,
   traceNumbers,
-  traceView,
   type LinesView,
   type Session,
   type SidebarState,
@@ -46,13 +36,11 @@ import {
   withCodexApproval,
   withVergilIgnored,
   explanationLevelLabel,
-  overviewView,
-  historyView,
-  itemState,
-} from "./logic";
+} from "../../../ui/logic";
+import { codeId, linesView, parseCodeId, sidebarState, type FlowMode, type HistoryMode, type LinesMode, type OverviewMode, type QuizMode } from "../../../ui/state";
 import { Sidebar } from "./sidebar";
-import type { Sharing } from "./logic";
-import type { History, Annotation, CodeDetail, DetailCheck, ExplanationLevel, Overview, Prompt, Related, Resolved, SetupStatus, Status, Trace, TraceSummary } from "./types";
+import type { Sharing } from "../../../ui/logic";
+import type { Annotation, DetailCheck, ExplanationLevel, Overview, Prompt, Related, Resolved, SetupStatus, Status, TraceSummary } from "../../../ui/types";
 
 const t = vscode.l10n.t;
 const ENABLED_COMMANDS = [
@@ -81,26 +69,6 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Line-by-line mode of the sidebar. */
-interface LinesMode {
-  id: string; // annotation id, or "code:<file>:<line>"
-  index: number;
-  loading: boolean;
-  error?: string;
-  code?: CodeDetail; // the explained function, for code ids
-  asking?: boolean;
-  askError?: string;
-}
-
-function codeId(file: string, line: number): string {
-  return `code:${file}:${line}`;
-}
-
-function parseCodeId(id: string): { file: string; line: number } | undefined {
-  const m = /^code:(.*):(\d+)$/.exec(id);
-  return m ? { file: m[1]!, line: Number(m[2]) } : undefined;
-}
-
 class Vergil implements vscode.CodeLensProvider {
   private annotations = new Map<string, Annotation>();
   private prompts: Prompt[] = [];
@@ -116,16 +84,16 @@ class Vergil implements vscode.CodeLensProvider {
   private detailTest: DetailCheck | "running" | undefined;
   private traces: TraceSummary[] = [];
   /** The flow being followed: current step and the path taken so far. */
-  private flow: { trace: Trace; current: string; history: string[] } | undefined;
+  private flow: FlowMode | undefined;
   private writingFlow = false;
   /** Quiz mode: the annotation and the question shown (index in its quizzes). */
-  private quizMode: { id: string; index?: number; loading: boolean; error?: string } | undefined;
+  private quizMode: QuizMode | undefined;
   /** The overview mode: what it explains, and the answer once it arrives. */
   private overviewMode:
-    | { source: { kind: "request"; id: string } | { kind: "file"; file: string; line: number }; kind: Overview["kind"]; title: string; loading: boolean; error?: string; data?: Overview }
+    | (OverviewMode & { source: { kind: "request"; id: string } | { kind: "file"; file: string; line: number } })
     | undefined;
   /** The history mode: the line it was asked about, and the answer. */
-  private historyMode: { file: string; line: number; loading: boolean; error?: string; data?: History } | undefined;
+  private historyMode: HistoryMode | undefined;
   private stepOn = false;
   private filter: Filter = "all";
   /** Explanations already on screen or known at startup: step mode opens only new ones. */
@@ -611,91 +579,29 @@ class Vergil implements vscode.CodeLensProvider {
   }
 
   private sidebarState(): SidebarState {
-    const groups = sidebarGroups(this.sessions, (a) => this.resolvedOf(a), this.currentId, t, this.filter);
-    const state: SidebarState = {
-      step: stepView(this.stepOn, this.sessions, this.currentId, t),
-      mode: "list", current: groups[0], earlier: groups.slice(1), strings: sidebarStrings(t), traces: traceItems(this.traces, t),
-      connected: !!this.setup?.agents.some((a) => a.connected) || !!this.devPluginDir(),
-      filters: this.annotations.size ? filterView(this.sessions, (a) => this.resolvedOf(a), this.filter, t) : undefined,
-      checklists: this.setup && emptyChecklists(this.setup, t),
-    };
-    if (this.flow) {
-      state.mode = "trace";
-      state.trace = traceView(this.flow.trace, this.flow.current, this.flow.history, t);
-      return state;
-    }
-    if (this.historyMode) {
-      state.mode = "history";
-      state.history = historyView(this.historyMode, (id) => this.annotations.get(id), t);
-      return state;
-    }
-    if (this.overviewMode) {
-      state.mode = "overview";
-      state.overview = overviewView(this.overviewMode, (id) => {
-        const a = this.annotations.get(id);
-        return a && itemState(a, this.resolvedOf(a), false);
-      }, t);
-      return state;
-    }
-    if (this.quizMode) {
-      const a = this.annotations.get(this.quizMode.id);
-      if (a) {
-        state.mode = "quiz";
-        state.quiz = quizView(a, this.quizMode, !!this.resolvedOf(a)?.quizStale, t);
-        return state;
-      }
-    }
-    if (this.setup) state.setup = setupView(this.setup, t, {
-        test: this.detailTest,
-        devPlugin: this.devPlugin(),
-        step: this.stepOn,
-        quiz: quizEnabled(),
-        sharing: this.sharing(),
-      });
-    const v = this.linesView();
-    if (v) {
-      state.mode = "lines";
-      state.lines = v;
-    }
-    return state;
+    return sidebarState({
+      sessions: this.sessions,
+      annotation: (id) => this.annotations.get(id),
+      resolvedOf: (a) => this.resolvedOf(a),
+      currentId: this.currentId,
+      filter: this.filter,
+      stepOn: this.stepOn,
+      traces: this.traces,
+      setup: this.setup,
+      detailTest: this.detailTest,
+      devPlugin: this.devPlugin(),
+      quiz: quizEnabled(),
+      sharing: this.sharing(),
+      flow: this.flow,
+      historyMode: this.historyMode,
+      overviewMode: this.overviewMode,
+      quizMode: this.quizMode,
+      lines: this.lines,
+    }, t);
   }
 
   private linesView(): LinesView | undefined {
-    const m = this.lines;
-    if (!m) return undefined;
-    const at = parseCodeId(m.id);
-    if (at) {
-      const d = m.code;
-      const steps = d ? lineSteps(d, d.range.startLine) : [];
-      return {
-        id: m.id,
-        symbol: d?.symbol || at.file,
-        summary: d?.summary,
-        steps,
-        index: Math.min(m.index, Math.max(steps.length - 1, 0)),
-        loading: m.loading,
-        error: m.error,
-        stale: false,
-        asking: m.asking,
-        askError: m.askError,
-      };
-    }
-    const a = this.annotations.get(m.id);
-    if (!a) return undefined;
-    const r = this.resolvedOf(a);
-    const steps = lineSteps(a, (r?.range ?? a.anchor.range).startLine);
-    return {
-      id: a.id,
-      symbol: a.anchor.symbol || a.anchor.file,
-      summary: a.summary,
-      steps,
-      index: Math.min(m.index, Math.max(steps.length - 1, 0)),
-      loading: m.loading,
-      error: m.error,
-      stale: !!r?.detailStale,
-      asking: m.asking,
-      askError: m.askError,
-    };
+    return linesView(this.lines, { annotation: (id) => this.annotations.get(id), resolvedOf: (a) => this.resolvedOf(a) });
   }
 
   /** File of the code shown in line-by-line mode. */

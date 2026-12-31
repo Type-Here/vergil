@@ -1,6 +1,6 @@
 // The Vergil sidebar: a webview view that renders a SidebarState.
 import * as vscode from "vscode";
-import type { SidebarState, WebviewMessage } from "./logic";
+import type { SidebarState, WebviewMessage } from "../../../ui/logic";
 
 export class Sidebar implements vscode.WebviewViewProvider {
   static readonly viewId = "vergil.session";
@@ -15,9 +15,8 @@ export class Sidebar implements vscode.WebviewViewProvider {
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
     const dist = vscode.Uri.joinPath(this.extensionUri, "dist");
-    const media = vscode.Uri.joinPath(this.extensionUri, "media");
-    view.webview.options = { enableScripts: true, localResourceRoots: [dist, media] };
-    view.webview.html = this.html(view.webview, vscode.Uri.joinPath(dist, "webview.js"), vscode.Uri.joinPath(media, "sidebar.css"));
+    view.webview.options = { enableScripts: true, localResourceRoots: [dist] };
+    view.webview.html = this.html(view.webview, vscode.Uri.joinPath(dist, "webview.js"), vscode.Uri.joinPath(dist, "sidebar.css"));
     view.webview.onDidReceiveMessage((m: WebviewMessage) => {
       if (m.type === "ready") this.flush();
       else this.onMessage(m);

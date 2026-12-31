@@ -832,7 +832,7 @@ function sourceLabel(src: SetupSetting["source"], t: T): string {
     default: t("default"),
     "user file": t("user file"),
     "project file": t("project file"),
-    environment: t("VS Code settings or plugin option"),
+    environment: t("IDE settings or plugin option"),
   }[src];
 }
 

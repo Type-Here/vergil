@@ -1,16 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 // Every string passed to t(...) needs an Italian translation, and the
 // manifest placeholders need an entry in both package.nls files.
 const root = join(import.meta.dir, "..");
+/** Sources whose t("...") calls use the shared bundle: VS Code, the shared UI and JetBrains. */
+function sources(): string[] {
+  const kotlin = join(root, "../jetbrains/src/main/kotlin");
+  const more = existsSync(kotlin) ? (readdirSync(kotlin, { recursive: true }) as string[]).filter((f) => f.endsWith(".kt")).map((f) => join("../jetbrains/src/main/kotlin", f)) : [];
+  return ["src/extension.ts", "../../ui/logic.ts", "../../ui/jetbrains.ts", ...more];
+}
 const read = (p: string) => readFileSync(join(root, p), "utf8");
 
 function messages(): Set<string> {
   const keys = new Set<string>();
-  for (const file of ["src/extension.ts", "src/logic.ts"]) {
-    for (const m of read(file).matchAll(/\bt\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/g)) {
+  for (const file of sources()) {
+    for (const m of read(file).matchAll(/\b(?:t|VergilAction|LineStepAction)\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/g)) {
       const lit = m[1]!;
       keys.add(lit.startsWith("'") ? lit.slice(1, -1).replace(/\\'/g, "'") : JSON.parse(lit));
     }

@@ -9,9 +9,9 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "types": ["node", "vscode"],
-    "rootDir": "src",
+    "rootDir": "../..",
     "outDir": "dist"
   },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/webview"]
+  "exclude": ["src/**/*.test.ts"]
 }

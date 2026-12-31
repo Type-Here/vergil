@@ -1,7 +1,7 @@
 // Runs Claude Code in the background to write a guided flow. No vscode import,
 // so it can be tested with a stand-in for the claude command.
 import { spawn } from "node:child_process";
-import { traceCommand } from "./logic";
+import { traceCommand } from "../../../ui/logic";
 
 export interface TraceRun {
   root: string;

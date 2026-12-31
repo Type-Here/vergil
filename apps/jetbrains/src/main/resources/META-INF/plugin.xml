@@ -1,0 +1,61 @@
+<idea-plugin>
+  <id>io.github.typehere.vergil</id>
+  <name>Vergil</name>
+  <vendor url="https://github.com/Type-Here/vergil">Type-Here</vendor>
+  <description><![CDATA[
+    Read, understand and approve the code your AI agent writes, block by block:
+    explanations next to the changed lines, line by line on demand, guided flows.
+    Works with Claude Code and Codex CLI.
+  ]]></description>
+  <depends>com.intellij.modules.platform</depends>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <postStartupActivity implementation="io.github.typehere.vergil.Startup"/>
+    <toolWindow id="Vergil" anchor="right" icon="io.github.typehere.vergil.Icons.vergil" factoryClass="io.github.typehere.vergil.Sidebar"/>
+    <notificationGroup id="Vergil" displayType="BALLOON"/>
+    <applicationConfigurable parentId="tools" id="vergil" displayName="Vergil" instance="io.github.typehere.vergil.SettingsPage"/>
+  </extensions>
+
+  <!-- The names are set in the code, translated like every other message. -->
+  <actions>
+    <group id="Vergil.Menu" text="Vergil" popup="true">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+      <action id="Vergil.Next" class="io.github.typehere.vergil.NextAction" text="Vergil: Next">
+        <keyboard-shortcut keymap="$default" first-keystroke="control alt G" second-keystroke="N"/>
+      </action>
+      <action id="Vergil.Previous" class="io.github.typehere.vergil.PreviousAction" text="Vergil: Previous">
+        <keyboard-shortcut keymap="$default" first-keystroke="control alt G" second-keystroke="P"/>
+      </action>
+      <action id="Vergil.Approve" class="io.github.typehere.vergil.ApproveAction" text="Vergil: Approve">
+        <keyboard-shortcut keymap="$default" first-keystroke="control alt G" second-keystroke="A"/>
+      </action>
+      <action id="Vergil.Lines" class="io.github.typehere.vergil.LinesAction" text="Vergil: Lines">
+        <keyboard-shortcut keymap="$default" first-keystroke="control alt G" second-keystroke="L"/>
+      </action>
+      <action id="Vergil.Explain" class="io.github.typehere.vergil.ExplainAction" text="Vergil: Explain">
+        <keyboard-shortcut keymap="$default" first-keystroke="control alt G" second-keystroke="E"/>
+      </action>
+      <action id="Vergil.History" class="io.github.typehere.vergil.HistoryAction" text="Vergil: History">
+        <keyboard-shortcut keymap="$default" first-keystroke="control alt G" second-keystroke="W"/>
+      </action>
+      <action id="Vergil.Overview" class="io.github.typehere.vergil.OverviewAction" text="Vergil: Overview">
+        <keyboard-shortcut keymap="$default" first-keystroke="control alt G" second-keystroke="O"/>
+      </action>
+      <action id="Vergil.NextLine" class="io.github.typehere.vergil.NextLineAction" text="Vergil: NextLine">
+        <keyboard-shortcut keymap="$default" first-keystroke="control alt G" second-keystroke="DOWN"/>
+      </action>
+      <action id="Vergil.PreviousLine" class="io.github.typehere.vergil.PreviousLineAction" text="Vergil: PreviousLine">
+        <keyboard-shortcut keymap="$default" first-keystroke="control alt G" second-keystroke="UP"/>
+      </action>
+      <action id="Vergil.StepMode" class="io.github.typehere.vergil.StepModeAction" text="Vergil: StepMode"></action>
+      <action id="Vergil.Refresh" class="io.github.typehere.vergil.RefreshAction" text="Vergil: Refresh"></action>
+      <action id="Vergil.Restart" class="io.github.typehere.vergil.RestartAction" text="Vergil: Restart"></action>
+    </group>
+    <group id="Vergil.EditorMenu" text="Vergil" popup="true">
+      <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+      <reference ref="Vergil.History"/>
+      <reference ref="Vergil.Explain"/>
+      <reference ref="Vergil.Overview"/>
+    </group>
+  </actions>
+</idea-plugin>

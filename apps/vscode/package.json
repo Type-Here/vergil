@@ -150,9 +150,9 @@
     ]
   },
   "scripts": {
-    "build": "bun build src/extension.ts --outdir dist --target node --format cjs --external vscode --sourcemap=linked && bun build src/webview/main.ts --outfile dist/webview.js --target browser --format iife",
+    "build": "bun build src/extension.ts --outdir dist --target node --format cjs --external vscode --sourcemap=linked && bun build ../../ui/sidebar.ts --outfile dist/webview.js --target browser --format iife && cp ../../ui/sidebar.css dist/sidebar.css",
     "watch": "bun run build --watch",
-    "check": "tsc --noEmit && tsc --noEmit -p src/webview",
+    "check": "tsc --noEmit && tsc --noEmit -p ../../ui",
     "test": "bun test",
     "package": "bun run build && vsce package --no-dependencies"
   },

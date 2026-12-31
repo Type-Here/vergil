@@ -3,7 +3,7 @@ import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { existsSync, promises as fsp } from "node:fs";
 import { homedir } from "node:os";
 import * as path from "node:path";
-import type { History, Annotation, CodeDetail, DetailCheck, ExplanationLevel, Overview, Prompt, QA, Range, Trace, TraceSummary, Related, Resolved, SetupStatus, Status } from "./types";
+import type { History, Annotation, CodeDetail, DetailCheck, ExplanationLevel, Overview, Prompt, QA, Range, Trace, TraceSummary, Related, Resolved, SetupStatus, Status } from "../../../ui/types";
 
 interface Pending {
   resolve: (v: unknown) => void;
