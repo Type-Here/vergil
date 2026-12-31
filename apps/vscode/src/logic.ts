@@ -1,7 +1,7 @@
 // UI-independent logic, unit-tested with `bun test`. Every user-visible
 // string goes through a `T` function: vscode.l10n.t in the extension, `fmt`
 // (English, no translation) in tests.
-import type { Annotation, AnchorState, Quiz, DetailCheck, Kind, Overview, Prompt, QA, Related, Trace, TraceNext, TraceSummary, Resolved, SetupAgent, SetupSetting, SetupStatus, Tag } from "./types";
+import type { History, Annotation, AnchorState, Quiz, DetailCheck, Kind, Overview, Prompt, QA, Related, Trace, TraceNext, TraceSummary, Resolved, SetupAgent, SetupSetting, SetupStatus, Tag } from "./types";
 
 /** Translates a message and fills {0}, {1}... placeholders. */
 export type T = (message: string, ...args: Array<string | number | boolean>) => string;
@@ -328,6 +328,8 @@ export type WebviewMessage =
   | { type: "removeExplanation"; id: string }
   | { type: "removeRequest"; id: string }
   | { type: "overview"; id: string }
+  | { type: "historyItem"; id: string }
+  | { type: "historyExplain" }
   | { type: "overviewItem"; index: number }
   | { type: "overviewRegenerate" }
   | { type: "setQuiz"; on: boolean }
@@ -506,13 +508,78 @@ export function overviewView(
   };
 }
 
+/** "Why is this here?": the saved whys of the code at a line, newest first. */
+export interface HistoryView {
+  title: string;
+  where: string; // "order.ts:12"
+  loading: boolean;
+  error?: string;
+  caption?: string; // "3 explanations"
+  items: {
+    id: string;
+    date: string;
+    /** Set when it differs from the title: the enclosing type, a former name. */
+    symbol?: string;
+    kind: string;
+    request?: string;
+    why?: string;
+    note?: string; // no why: the reason
+    tags: { id: Tag; label: string }[];
+    check?: string;
+    approval: string;
+    approved: boolean;
+    changed?: string; // the code is no longer the one explained
+  }[];
+}
+
+/** `live` gives the explanation as it is now, undefined once removed. */
+export function historyView(
+  m: { file: string; line: number; loading: boolean; error?: string; data?: History },
+  live: (id: string) => Annotation | undefined,
+  t: T,
+): HistoryView {
+  const file = m.file.split("/").pop() ?? m.file;
+  const title = m.data?.symbol || file;
+  const last = (s: string) => s.split(/[.:#]/).pop();
+  const day = (s: string) => new Date(s).toLocaleDateString();
+  const items = (m.data?.entries ?? []).flatMap((e) => {
+    const a = live(e.annotation.id);
+    if (!a) return [];
+    const approved = a.status === "approved";
+    const when = a.approvedAt ? day(a.approvedAt) : "";
+    return [{
+      id: a.id,
+      date: day(a.createdAt),
+      symbol: a.anchor.symbol && last(a.anchor.symbol) !== last(title) ? a.anchor.symbol : undefined,
+      kind: kindLabel(a.kind, t),
+      request: e.request,
+      why: a.why || undefined,
+      note: a.why ? undefined : (skippedNote(a, t) ?? a.summary),
+      tags: (a.tags ?? []).map((id) => ({ id, label: tagLabel(id, t) })),
+      check: a.check,
+      approved,
+      approval: !approved ? t("not approved") : a.approvedBy && when ? t("approved by {0} on {1}", a.approvedBy, when) : when ? t("approved on {0}", when) : t("approved"),
+      changed: e.state === "aligned" ? undefined : t("the code changed since"),
+    }];
+  });
+  return {
+    title,
+    where: `${file}:${m.line}`,
+    loading: m.loading,
+    error: m.error,
+    caption: items.length > 1 ? t("{0} explanations, newest first", items.length) : undefined,
+    items,
+  };
+}
+
 export interface SidebarState {
+  history?: HistoryView;
   step?: StepView;
   overview?: OverviewView;
   setup?: SetupView;
   traces?: TraceItem[];
   trace?: TraceView;
-  mode: "list" | "lines" | "trace" | "quiz" | "overview";
+  mode: "list" | "lines" | "trace" | "quiz" | "overview" | "history";
   /** An agent has the Vergil plugin: the empty list does not offer to connect one. */
   connected?: boolean;
   /** Shown by the empty list: how far each connected agent got. */
@@ -625,6 +692,9 @@ export function sidebarStrings(t: T): Record<string, string> {
     overview: t("Overview"),
     overviewLoading: t("Reading the code to explain how it fits together..."),
     readingOrder: t("Reading order"),
+    history: t("Why is this here?"),
+    historyEmpty: t("No saved explanation for this code: it was written before Vergil, by hand, or renamed since."),
+    historyExplain: t("Explain this code"),
     importTour: t("Import from CodeTour"),
     newFlow: t("New flow"),
     quiz: t("Quiz me"),

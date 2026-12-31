@@ -45,6 +45,7 @@
   "command.traceStep": "Go to Flow Step",
   "command.openTrace": "Open Flow",
   "command.explanations": "Choose which changes the agent explains",
+  "command.history": "Why Is This Here?",
   "command.overview": "Overview of the Type or File at the Cursor",
   "command.overviewFile": "Overview of This File",
   "command.overviewRequest": "Overview of a Request",

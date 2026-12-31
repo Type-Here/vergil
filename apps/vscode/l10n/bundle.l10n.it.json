@@ -258,5 +258,13 @@
   "Vergil: to verify ({0})": "Vergil: da verificare ({0})",
   "Read them first": "Prima le leggo",
   "1 change to verify was never opened. Approve everything anyway?": "1 modifica da verificare non \u00e8 mai stata aperta. Approvare comunque tutto?",
-  "{0} changes to verify were never opened. Approve everything anyway?": "{0} modifiche da verificare non sono mai state aperte. Approvare comunque tutto?"
+  "{0} changes to verify were never opened. Approve everything anyway?": "{0} modifiche da verificare non sono mai state aperte. Approvare comunque tutto?",
+  "Why is this here?": "Perch\u00e9 \u00e8 qui?",
+  "No saved explanation for this code: it was written before Vergil, by hand, or renamed since.": "Nessuna spiegazione salvata per questo codice: \u00e8 stato scritto prima di Vergil, a mano, o rinominato in seguito.",
+  "Explain this code": "Spiega questo codice",
+  "not approved": "non approvata",
+  "approved by {0} on {1}": "approvata da {0} il {1}",
+  "approved on {0}": "approvata il {0}",
+  "the code changed since": "il codice \u00e8 cambiato da allora",
+  "{0} explanations, newest first": "{0} spiegazioni, dalla pi\u00f9 recente"
 }

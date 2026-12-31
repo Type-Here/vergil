@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { skippedNote, overviewView, requestMarkdown, vergilSharing, withVergilSharing, currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, bulkApproval, filterView, checklist, emptyChecklists, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
+import { skippedNote, overviewView, requestMarkdown, vergilSharing, withVergilSharing, currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, historyView, bulkApproval, filterView, checklist, emptyChecklists, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -176,6 +176,26 @@ describe("priorities", () => {
     expect(md).toContain("**Amounts are in \\*cents\\***");
     expect(md.indexOf("cents")).toBeLessThan(md.indexOf("Simple"));
     expect(requestMarkdown(sessions[0]!, none, fmt)).toContain("To verify (assumption): Amounts are in *cents*");
+  });
+});
+
+describe("history", () => {
+  const entry = (a: Annotation, state: "aligned" | "changed", request?: string) => ({ annotation: a, range: a.anchor.range, state, request });
+  const now = { ...ann("ann_02", "s", "approved"), why: "Rounds", approvedAt: "2026-12-30T10:00:00Z", approvedBy: "Ann", tags: ["edge-case" as const], check: "Halves" };
+  const type = { ...ann("ann_01", "s"), why: "", skipped: "off" as const, anchor: { ...now.anchor, symbol: "A" } };
+  const data = { file: "src/a.ts", line: 4, symbol: "A.f", entries: [entry(now, "aligned", "Round it"), entry(type, "changed")] };
+
+  test("lists the whys with their request, approval and state", () => {
+    const v = historyView({ file: "src/a.ts", line: 4, loading: false, data }, (id) => [now, type].find((a) => a.id === id), fmt);
+    expect(v).toMatchObject({ title: "A.f", where: "a.ts:4", caption: "2 explanations, newest first" });
+    expect(v.items[0]).toMatchObject({ why: "Rounds", request: "Round it", symbol: undefined, approved: true, changed: undefined, check: "Halves" });
+    expect(v.items[0]!.approval).toStartWith("approved by Ann on ");
+    expect(v.items[1]).toMatchObject({ symbol: "A", why: undefined, approval: "not approved", changed: "the code changed since" });
+    expect(v.items[1]!.note).toContain("Explanations are off");
+  });
+
+  test("leaves out explanations removed meanwhile", () => {
+    expect(historyView({ file: "src/a.ts", line: 4, loading: false, data }, () => undefined, fmt).items).toEqual([]);
   });
 });
 

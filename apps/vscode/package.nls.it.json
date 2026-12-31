@@ -45,6 +45,7 @@
   "command.traceStep": "Vai al passo del flusso",
   "command.openTrace": "Apri flusso",
   "command.explanations": "Scegli quali modifiche spiega l'agente",
+  "command.history": "Perch\u00e9 \u00e8 qui?",
   "command.overview": "Panoramica del tipo o del file al cursore",
   "command.overviewFile": "Panoramica di questo file",
   "command.overviewRequest": "Panoramica di una richiesta",

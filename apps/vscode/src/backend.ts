@@ -3,7 +3,7 @@ import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { existsSync, promises as fsp } from "node:fs";
 import { homedir } from "node:os";
 import * as path from "node:path";
-import type { Annotation, CodeDetail, DetailCheck, ExplanationLevel, Overview, Prompt, QA, Range, Trace, TraceSummary, Related, Resolved, SetupStatus, Status } from "./types";
+import type { History, Annotation, CodeDetail, DetailCheck, ExplanationLevel, Overview, Prompt, QA, Range, Trace, TraceSummary, Related, Resolved, SetupStatus, Status } from "./types";
 
 interface Pending {
   resolve: (v: unknown) => void;
@@ -224,6 +224,10 @@ export class Backend {
 
   setStatus(id: string, status: Status, feedback?: string): Promise<Annotation> {
     return this.request("annotations/setStatus", { id, status, feedback });
+  }
+
+  history(file: string, text: string, line: number): Promise<History> {
+    return this.request("history/at", { file, text, line });
   }
 
   /** Returns the updated ones; explanations removed meanwhile are left out. */

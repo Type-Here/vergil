@@ -6,6 +6,7 @@
 //	annotations/list      {}                    -> Annotation[]
 //	anchors/resolve       {file, text}          -> Resolved[] (annotations of file, located in text)
 //	annotations/setStatus {id, status}          -> Annotation
+//	history/at            {file, text, line}    -> History (every explanation about that line, newest first)
 //	annotations/setStatus {ids, status}         -> Annotation[] (those that still exist)
 package rpc
 
@@ -25,6 +26,7 @@ import (
 	"github.com/Type-Here/vergil/internal/anchor"
 	"github.com/Type-Here/vergil/internal/config"
 	"github.com/Type-Here/vergil/internal/detail"
+	"github.com/Type-Here/vergil/internal/history"
 	"github.com/Type-Here/vergil/internal/index"
 	"github.com/Type-Here/vergil/internal/model"
 	"github.com/Type-Here/vergil/internal/setup"
@@ -327,6 +329,34 @@ type statusParams struct {
 	Feedback string       `json:"feedback"` // with status "changes"
 }
 
+// History is the answer of history/at.
+type History struct {
+	File    string         `json:"file"`
+	Line    int            `json:"line"`
+	Symbol  string         `json:"symbol,omitempty"` // innermost declaration at the line
+	Entries []HistoryEntry `json:"entries"`
+}
+
+type HistoryEntry struct {
+	history.Entry
+	Request string `json:"request,omitempty"` // what the user had asked, when known here
+}
+
+func (h *Handler) historyAt(file, text string, line int) (any, error) {
+	as, err := h.Store.Annotations()
+	if err != nil {
+		return nil, err
+	}
+	prompts, _ := h.Store.Prompts() // only titles: the history is useful without them
+	rel := h.Store.Rel(file)
+	f := history.New(rel, text, as)
+	out := History{File: rel, Line: line, Symbol: f.Symbol(line), Entries: []HistoryEntry{}}
+	for _, e := range f.At(line) {
+		out.Entries = append(out.Entries, HistoryEntry{e, history.Request(prompts, e.Annotation.PromptID)})
+	}
+	return out, nil
+}
+
 func (h *Handler) setStatus(p statusParams) (any, error) {
 	by := ""
 	if p.Status == model.StatusApproved {
@@ -402,6 +432,16 @@ func (h *Handler) call(method string, params json.RawMessage) (any, error) {
 			}
 		}
 		return out, nil
+	case "history/at":
+		var p struct {
+			File string `json:"file"`
+			Text string `json:"text"`
+			Line int    `json:"line"`
+		}
+		if json.Unmarshal(params, &p) != nil || p.File == "" || p.Line < 1 {
+			return nil, errInvalidParams
+		}
+		return h.historyAt(p.File, p.Text, p.Line)
 	case "annotations/related":
 		// What each annotated block of a file calls and who calls it, for the
 		// IDE's Go to links. The first call indexes the project.

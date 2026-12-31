@@ -36,6 +36,7 @@
       { "command": "vergil.exportRequest", "title": "%command.exportRequest%", "category": "Vergil", "icon": "$(markdown)" },
       { "command": "vergil.quiz", "title": "%command.quiz%", "category": "Vergil", "icon": "$(mortar-board)" },
       { "command": "vergil.explanations", "title": "%command.explanations%", "category": "Vergil" },
+      { "command": "vergil.history", "title": "%command.history%", "category": "Vergil", "icon": "$(history)" },
       { "command": "vergil.overview", "title": "%command.overview%", "category": "Vergil", "icon": "$(book)" },
       { "command": "vergil.overviewFile", "title": "%command.overviewFile%", "category": "Vergil", "icon": "$(book)" },
       { "command": "vergil.overviewRequest", "title": "%command.overviewRequest%", "category": "Vergil", "icon": "$(book)" },
@@ -58,8 +59,9 @@
         { "command": "vergil.refresh", "when": "view == vergil.session", "group": "navigation@2" }
       ],
       "editor/context": [
-        { "command": "vergil.explainSymbol", "when": "resourceScheme == file", "group": "vergil@1" },
-        { "command": "vergil.overview", "when": "resourceScheme == file", "group": "vergil@2" }
+        { "command": "vergil.history", "when": "resourceScheme == file", "group": "vergil@1" },
+        { "command": "vergil.explainSymbol", "when": "resourceScheme == file", "group": "vergil@2" },
+        { "command": "vergil.overview", "when": "resourceScheme == file", "group": "vergil@3" }
       ],
       "explorer/context": [
         { "command": "vergil.overviewFile", "when": "resourceScheme == file && !explorerResourceIsFolder", "group": "vergil@1" },
@@ -86,6 +88,7 @@
       { "command": "vergil.approve", "key": "ctrl+alt+v a", "mac": "cmd+alt+v a" },
       { "command": "vergil.lines", "key": "ctrl+alt+v l", "mac": "cmd+alt+v l" },
       { "command": "vergil.explainSymbol", "key": "ctrl+alt+v e", "mac": "cmd+alt+v e" },
+      { "command": "vergil.history", "key": "ctrl+alt+v w", "mac": "cmd+alt+v w" },
       { "command": "vergil.overview", "key": "ctrl+alt+v o", "mac": "cmd+alt+v o" },
       { "command": "vergil.stepNext", "key": "ctrl+alt+v down", "mac": "cmd+alt+v down", "when": "vergil.linesMode" },
       { "command": "vergil.stepPrevious", "key": "ctrl+alt+v up", "mac": "cmd+alt+v up", "when": "vergil.linesMode" }

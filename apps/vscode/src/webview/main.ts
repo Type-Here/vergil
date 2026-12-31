@@ -1,6 +1,6 @@
 // Sidebar webview: renders the state the extension sends and reports clicks.
 // It holds no logic: everything it shows is computed in logic.ts.
-import type { Checklist, LinesView, MapNode, OverviewView, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, StepView, QuizView, TraceView, WebviewMessage } from "../logic";
+import type { HistoryView, Checklist, LinesView, MapNode, OverviewView, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, StepView, QuizView, TraceView, WebviewMessage } from "../logic";
 
 declare function acquireVsCodeApi(): { postMessage(msg: unknown): void };
 
@@ -316,6 +316,37 @@ function overview(v: OverviewView): HTMLElement {
   return h("div", { class: "lines" }, head, body, foot);
 }
 
+function history(v: HistoryView): HTMLElement {
+  const s = state!.strings;
+  const head = h(
+    "div",
+    { class: "lines-head" },
+    h("div", { class: "row" }, h("span", { class: "label accent" }, s.history), h("a", { class: "link", onclick: () => post({ type: "list" }) }, `\u2190 ${s.backToList}`)),
+    h("div", { class: "symbol big" }, v.title),
+    h("div", { class: "caption" }, [v.where, v.caption].filter(Boolean).join(" \u00b7 ")),
+  );
+  const body = h("div", { class: "steps" });
+  if (v.error) body.append(h("div", { class: "card warn" }, v.error));
+  else if (!v.loading && !v.items.length) {
+    body.append(h("div", { class: "empty" }, h("p", {}, s.historyEmpty), h("button", { class: "secondary", onclick: () => post({ type: "historyExplain" }) }, s.historyExplain)));
+  }
+  for (const it of v.items) {
+    body.append(
+      h(
+        "div",
+        { class: "history-item", onclick: () => post({ type: "historyItem", id: it.id }) },
+        h("div", { class: "meta" }, [it.date, it.kind, it.symbol].filter(Boolean).join(" \u00b7 ")),
+        it.why ? h("div", {}, it.why) : h("div", { class: "caption" }, it.note),
+        it.tags.length > 0 && h("div", { class: "tags" }, ...it.tags.map((x) => h("span", { class: `tag ${x.id}` }, x.label))),
+        it.check ? h("div", { class: "check-note" }, it.check) : undefined,
+        it.request ? h("div", { class: "history-request" }, it.request) : undefined,
+        h("div", { class: "meta" }, h("span", { class: it.approved ? "approved-text" : "" }, it.approval), it.changed ? ` \u00b7 ${it.changed}` : undefined),
+      ),
+    );
+  }
+  return h("div", { class: "lines" }, head, body);
+}
+
 function list(): HTMLElement {
   const out = listBody();
   return state!.step ? h("div", {}, step(state!.step), out) : out;
@@ -468,7 +499,7 @@ function setup(v: SetupView): HTMLElement {
 function render(): void {
   if (!state) return;
   const main =
-    state.mode === "lines" && state.lines ? lines(state.lines) : state.mode === "trace" && state.trace ? traceMode(state.trace) : state.mode === "quiz" && state.quiz ? quiz(state.quiz) : state.mode === "overview" && state.overview ? overview(state.overview) : list();
+    state.mode === "lines" && state.lines ? lines(state.lines) : state.mode === "trace" && state.trace ? traceMode(state.trace) : state.mode === "quiz" && state.quiz ? quiz(state.quiz) : state.mode === "overview" && state.overview ? overview(state.overview) : state.mode === "history" && state.history ? history(state.history) : list();
   if (state.mode === "list" && state.setup) {
     root.replaceChildren(h("div", { class: "layout" }, h("div", { class: "main" }, main), setup(state.setup)));
   } else {
@@ -490,7 +521,7 @@ window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") post({ type: "list" });
     return;
   }
-  if (state?.mode === "overview" && e.key === "Escape") return post({ type: "list" });
+  if ((state?.mode === "overview" || state?.mode === "history") && e.key === "Escape") return post({ type: "list" });
   if (state?.mode !== "lines" || !state.lines) return;
   if (e.key === "ArrowDown" || e.key === "ArrowRight") post({ type: "step", index: Math.min(state.lines.index + 1, state.lines.steps.length - 1) });
   if (e.key === "ArrowUp" || e.key === "ArrowLeft") post({ type: "step", index: Math.max(state.lines.index - 1, 0) });

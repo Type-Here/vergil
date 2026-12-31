@@ -239,3 +239,19 @@ export interface Trace {
   entry: string;
   steps: TraceStep[];
 }
+
+/** history/at: every explanation about a line, newest first. */
+export interface HistoryEntry {
+  annotation: Annotation;
+  range: Range;
+  state: AnchorState;
+  /** What the user had asked; unknown for explanations made on another computer. */
+  request?: string;
+}
+
+export interface History {
+  file: string;
+  line: number;
+  symbol?: string;
+  entries: HistoryEntry[];
+}

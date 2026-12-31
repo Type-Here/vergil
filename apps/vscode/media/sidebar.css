@@ -782,3 +782,27 @@ details.obvious .small-link {
 .item:has(.tags) .dot {
   margin-top: 3px;
 }
+
+/* history */
+.history-item {
+  padding: 8px 8px 8px 12px;
+  margin-bottom: 10px;
+  border-left: 2px solid var(--border);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.history-item:first-child {
+  border-left-color: var(--accent);
+}
+.history-item:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+.history-request {
+  font-size: 12px;
+  font-style: italic;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.approved-text {
+  color: var(--approved);
+}
