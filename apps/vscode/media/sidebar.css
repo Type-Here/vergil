@@ -370,6 +370,32 @@ button.small {
 .meta.dev {
   margin: 2px 0 0 100px;
 }
+.checklist {
+  margin: 2px 0 8px;
+  font-size: 12px;
+}
+.check {
+  display: flex;
+  gap: 8px;
+  line-height: 20px;
+}
+.check-mark {
+  flex: none;
+  width: 12px;
+  text-align: center;
+  color: var(--muted);
+}
+.check.ok .check-mark {
+  color: var(--approved);
+}
+.check.fail,
+.check.fail .check-mark {
+  color: var(--warning);
+}
+.check-hint {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
 .setup-links {
   margin-top: 10px;
   font-size: 12px;

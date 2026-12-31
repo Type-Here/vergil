@@ -17,7 +17,9 @@ import {
   previousAnnotation,
   positionInSession,
   settingsEnv,
+  emptyChecklists,
   setupView,
+  updateCommand,
   sidebarGroups,
   sidebarStrings,
   traceCardMarkdown,
@@ -427,11 +429,23 @@ class Vergil implements vscode.CodeLensProvider {
   async watchConnect(): Promise<void> {
     await this.refreshSetup();
     const before = new Set(this.setup?.agents.filter((a) => a.connected).map((a) => a.id));
+    this.pollSetup((st) => st.agents.some((a) => a.connected && !before.has(a.id)));
+  }
+
+  /** Updates the plugin of an agent in a visible terminal. */
+  updatePlugin(agent: "claude" | "codex"): void {
+    const terminal = vscode.window.createTerminal({ name: t("Vergil: update the plugin"), cwd: this.root });
+    terminal.show();
+    terminal.sendText(updateCommand(agent));
+    this.pollSetup((st) => !st.agents.some((a) => a.id === agent && a.problem === "pluginOld"));
+  }
+
+  private pollSetup(finished: (st: SetupStatus) => boolean): void {
     if (this.connectPoll) clearInterval(this.connectPoll);
     const until = Date.now() + 3 * 60_000;
     this.connectPoll = setInterval(() => {
       void this.refreshSetup().then(() => {
-        const done = this.setup?.agents.some((a) => a.connected && !before.has(a.id));
+        const done = this.setup && finished(this.setup);
         if ((done || Date.now() > until) && this.connectPoll) {
           clearInterval(this.connectPoll);
           this.connectPoll = undefined;
@@ -580,6 +594,7 @@ class Vergil implements vscode.CodeLensProvider {
       step: stepView(this.stepOn, this.sessions, this.currentId, t),
       mode: "list", current: groups[0], earlier: groups.slice(1), strings: sidebarStrings(t), traces: traceItems(this.traces, t),
       connected: !!this.setup?.agents.some((a) => a.connected) || !!this.devPluginDir(),
+      checklists: this.setup && emptyChecklists(this.setup, t),
     };
     if (this.flow) {
       state.mode = "trace";
@@ -789,6 +804,8 @@ class Vergil implements vscode.CodeLensProvider {
       case "allowCodex":
         await allowCodexAnnotate(this.log);
         return this.refreshSetup();
+      case "updatePlugin":
+        return this.updatePlugin(m.agent);
       case "testDetail":
         return this.testDetail();
       case "openSettings":
@@ -1561,11 +1578,17 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, ".vergil/{annotations,prompts,traces}/*.json"));
+  // Written by the hooks and the MCP server: the agents' signs of life.
+  const signals = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, ".vergil/state/agents.json"));
+  const refreshSetup = debounce(() => void vergil.refreshSetup(), 150);
   context.subscriptions.push(
     log,
     backend,
     vergil,
     watcher,
+    signals,
+    signals.onDidCreate(refreshSetup),
+    signals.onDidChange(refreshSetup),
     watcher.onDidCreate(refresh),
     watcher.onDidChange(refresh),
     watcher.onDidDelete(refresh),

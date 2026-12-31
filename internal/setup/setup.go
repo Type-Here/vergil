@@ -8,9 +8,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Type-Here/vergil/internal/config"
+	"github.com/Type-Here/vergil/internal/signals"
+	"github.com/Type-Here/vergil/internal/store"
 )
 
 // PluginID is the plugin's id in the marketplace, for every agent.
@@ -28,6 +33,40 @@ type Agent struct {
 	Version   string `json:"version,omitempty"`
 	// NeedsApproval: Codex will ask before every annotate call.
 	NeedsApproval bool `json:"needsApproval,omitempty"`
+	// OS the agent last ran on, when it is not the backend's (e.g. WSL).
+	OS string `json:"os,omitempty"`
+	// Steps is the chain from the plugin to the first explanation, in order;
+	// empty when the plugin is not there.
+	Steps   []Step `json:"steps,omitempty"`
+	Problem string `json:"problem,omitempty"` // Problem*: why the chain stops
+}
+
+// Step ids and states of the chain.
+const (
+	StepPlugin    = "plugin"    // the plugin is installed
+	StepHook      = "hook"      // the agent worked in this project
+	StepMCP       = "mcp"       // its MCP server runs
+	StepExplained = "explained" // it wrote an explanation
+
+	StateOK   = "ok"
+	StateWait = "wait" // not seen yet: nothing says it is broken
+	StateFail = "fail"
+)
+
+// Problems the signals prove. The IDE words them.
+const (
+	ProblemHooks        = "hooksSilent"  // the MCP server answers, but no hook ever ran
+	ProblemMCP          = "mcpSilent"    // changes left unexplained, and the MCP server never seen
+	ProblemUnexplained  = "notExplained" // the last request asked for was not explained, with the server running
+	ProblemPluginOld    = "pluginOld"    // the plugin is older than this backend
+	ProblemExtensionOld = "extensionOld" // the plugin is newer than this backend
+)
+
+// Step is one link of the chain.
+type Step struct {
+	ID    string    `json:"id"`
+	State string    `json:"state"`
+	At    time.Time `json:"at,omitzero"` // when it was last seen
 }
 
 // Setting is an effective value and where it came from.
@@ -79,7 +118,116 @@ func Read(root, version string, env Env) Status {
 	if err != nil {
 		st.ConfigError = err.Error()
 	}
+	if s, err := store.New(root); err == nil {
+		seen := signals.Load(s)
+		for i := range st.Agents {
+			diagnose(&st.Agents[i], seen[st.Agents[i].ID], version, c.Level())
+		}
+	}
 	return st
+}
+
+// diagnose fills the chain of an agent from what was seen of it.
+func diagnose(a *Agent, seen signals.Agent, version, level string) {
+	alive := !seen.Hook.IsZero() || !seen.MCP.IsZero()
+	// A development plugin (--plugin-dir) is not in the agents' files.
+	if !a.Connected && !(alive && development(seen.Version)) {
+		return
+	}
+	if seen.OS != "" && seen.OS != runtime.GOOS {
+		a.OS = seen.OS
+	}
+	step := func(id string, at time.Time) *Step {
+		st := Step{ID: id, State: StateWait, At: at}
+		if !at.IsZero() {
+			st.State = StateOK
+		}
+		a.Steps = append(a.Steps, st)
+		return &a.Steps[len(a.Steps)-1]
+	}
+	fail := func(st *Step, problem string) {
+		st.State = StateFail
+		if a.Problem == "" {
+			a.Problem = problem
+		}
+	}
+	step(StepPlugin, time.Time{}).State = StateOK
+	// Claude Code starts the server before any request, so there a missing
+	// hook proves nothing; Codex's server is seen when it answers a call.
+	if st := step(StepHook, seen.Hook); st.State != StateOK && a.ID == signals.Codex && !seen.MCP.IsZero() {
+		fail(st, ProblemHooks)
+	}
+	unexplained := level != config.ExplainOff && seen.Unexplained.After(seen.Annotate)
+	if st := step(StepMCP, seen.MCP); st.State != StateOK && unexplained {
+		fail(st, ProblemMCP)
+	}
+	if level != config.ExplainOff {
+		if st := step(StepExplained, seen.Annotate); unexplained && !seen.MCP.IsZero() {
+			fail(st, ProblemUnexplained)
+		}
+	}
+	if a.Problem == "" && a.Connected {
+		plugin := a.Version
+		if plugin == "" {
+			plugin = seen.Version
+		}
+		switch compare(plugin, version) {
+		case -1:
+			a.Problem = ProblemPluginOld
+		case 1:
+			a.Problem = ProblemExtensionOld
+		}
+	}
+}
+
+func development(version string) bool { return strings.Contains(version, "dev") }
+
+// numbers parses "1.2.3"; ok is false for anything else, such as a
+// development build.
+func numbers(version string) (n [3]int, ok bool) {
+	parts := strings.Split(version, ".")
+	if len(parts) != 3 {
+		return n, false
+	}
+	for i, p := range parts {
+		v, err := strconv.Atoi(p)
+		if err != nil {
+			return n, false
+		}
+		n[i] = v
+	}
+	return n, true
+}
+
+// compare orders two release versions: -1, 0 or 1; 0 when either is not one.
+func compare(a, b string) int {
+	x, okX := numbers(a)
+	y, okY := numbers(b)
+	if !okX || !okY {
+		return 0
+	}
+	for i := range x {
+		if x[i] < y[i] {
+			return -1
+		}
+		if x[i] > y[i] {
+			return 1
+		}
+	}
+	return 0
+}
+
+// codexVersion returns the newest version of the plugin in Codex's cache
+// (plugins/cache/<marketplace>/<plugin>/<version>), "" when there is none.
+func codexVersion(home string) string {
+	entries, _ := os.ReadDir(filepath.Join(home, "plugins", "cache", "vergil", "vergil"))
+	best := ""
+	for _, e := range entries {
+		if _, ok := numbers(e.Name()); ok && e.IsDir() && (best == "" || compare(e.Name(), best) > 0) {
+			best = e.Name()
+		}
+	}
+	return best
 }
 
 func onPath(env Env, cmd string) bool {
@@ -118,13 +266,14 @@ func claude(env Env) Agent {
 // plugin table and the approval table have fixed headers.
 func codex(env Env) Agent {
 	a := Agent{ID: "codex", Name: "Codex CLI", CLI: onPath(env, "codex")}
-	b, err := os.ReadFile(filepath.Join(dirFrom(env, "CODEX_HOME", ".codex"), "config.toml"))
+	home := dirFrom(env, "CODEX_HOME", ".codex")
+	b, err := os.ReadFile(filepath.Join(home, "config.toml"))
 	if err != nil {
 		return a
 	}
 	text := string(b)
 	if body, ok := table(text, `[plugins."vergil@vergil"]`); ok && !strings.Contains(strings.ReplaceAll(body, " ", ""), "enabled=false") {
-		a.Connected = true
+		a.Connected, a.Version = true, codexVersion(home)
 	}
 	body, ok := table(text, codexApprovalTable)
 	a.NeedsApproval = a.Connected && !(ok && strings.Contains(strings.ReplaceAll(body, " ", ""), `approval_mode="approve"`))

@@ -18,6 +18,7 @@ import (
 	"github.com/Type-Here/vergil/internal/model"
 	"github.com/Type-Here/vergil/internal/patch"
 	"github.com/Type-Here/vergil/internal/shelledit"
+	"github.com/Type-Here/vergil/internal/signals"
 	"github.com/Type-Here/vergil/internal/step"
 	"github.com/Type-Here/vergil/internal/store"
 )
@@ -67,6 +68,20 @@ func (p Payload) Turn() string {
 		return p.PromptID
 	}
 	return p.TurnID
+}
+
+// Agent tells which agent sent the payload: only Codex names turns with turn_id.
+func (p Payload) Agent() string {
+	if p.PromptID == "" && p.TurnID != "" {
+		return signals.Codex
+	}
+	return signals.Claude
+}
+
+// alive records that the agent's hooks work, for the setup section. A
+// failure must not stop the hook.
+func alive(p Payload, s *store.Store, also ...signals.Kind) {
+	_ = signals.Mark(s, p.Agent(), time.Now(), append([]signals.Kind{signals.Hook}, also...)...)
 }
 
 // EditFromPayload builds an Edit from a PostToolUse payload. It returns
@@ -120,6 +135,7 @@ func PostToolUse(r io.Reader, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	alive(p, s)
 	if isAnnotate(p.ToolName) {
 		return stepAnswer(p, s, w)
 	}
@@ -233,6 +249,7 @@ func PreToolUse(r io.Reader, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	alive(p, s)
 	if p.ToolName == "Edit" || p.ToolName == "Write" || p.ToolName == "apply_patch" {
 		return stepGate(p, s, w)
 	}
@@ -261,6 +278,7 @@ func UserPromptSubmit(r io.Reader, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	alive(p, s)
 	if err := s.SavePrompt(model.Prompt{ID: p.Turn(), SessionID: p.SessionID, Text: text, Timestamp: time.Now().UTC()}); err != nil {
 		return err
 	}
@@ -310,6 +328,7 @@ func Stop(r io.Reader, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	alive(p, s)
 	stepOn := step.Active(s, time.Now())
 	cfg, _ := config.Load(s.Root)
 	level := cfg.Level()
@@ -325,6 +344,9 @@ func Stop(r io.Reader, w io.Writer) error {
 			if ask := st.toAsk(level, s); len(ask) > 0 {
 				return json.NewEncoder(w).Encode(StopDecision{Decision: "block", Reason: StopReason(ask, level)})
 			}
+		}
+		if p.StopHookActive && level == config.ExplainAlways && !st.agentAnnotated() {
+			alive(p, s, signals.Unexplained) // asked, and still no annotate: maybe it has no such tool
 		}
 		if err := st.recordUnexplained(s, level, cfg.Language); err != nil {
 			return err

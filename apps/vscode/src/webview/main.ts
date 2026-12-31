@@ -1,6 +1,6 @@
 // Sidebar webview: renders the state the extension sends and reports clicks.
 // It holds no logic: everything it shows is computed in logic.ts.
-import type { LinesView, MapNode, OverviewView, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, StepView, QuizView, TraceView, WebviewMessage } from "../logic";
+import type { Checklist, LinesView, MapNode, OverviewView, SetupRow, SetupView, SidebarGroup, SidebarItem, SidebarState, StepView, QuizView, TraceView, WebviewMessage } from "../logic";
 
 declare function acquireVsCodeApi(): { postMessage(msg: unknown): void };
 
@@ -277,7 +277,10 @@ function list(): HTMLElement {
 function listBody(): HTMLElement {
   const s = state!.strings;
   if (!state!.current) {
-    const empty = state!.connected
+    const lists = state!.checklists ?? [];
+    const empty = lists.length
+      ? h("div", { class: "empty" }, h("p", {}, s.emptyList), ...lists.map((c) => h("div", {}, h("div", { class: "label sub" }, c.agent), checklist(c))))
+      : state!.connected
       ? h("div", { class: "empty" }, h("p", {}, s.emptyConnected))
       : h("div", { class: "empty" }, h("p", {}, s.empty), h("button", { class: "primary", onclick: () => post({ type: "connect" }) }, s.connect));
     return h("div", {}, empty, flows());
@@ -361,6 +364,17 @@ function ask(v: LinesView): HTMLElement {
   return box;
 }
 
+function checklist(c: Checklist): HTMLElement {
+  const mark = { ok: "\u2713", wait: "\u25cb", fail: "!" };
+  const out = h("div", { class: "checklist" }, ...c.items.map((i) => h("div", { class: `check ${i.state}` }, h("span", { class: "check-mark" }, mark[i.state]), h("span", {}, i.label))));
+  if (c.hint) out.append(h("div", { class: c.problem ? "check-hint warn-text" : "check-hint" }, c.hint));
+  if (c.action) {
+    const msg = c.action.message;
+    out.append(h("button", { class: "secondary small", onclick: () => post(msg) }, c.action.label));
+  }
+  return out;
+}
+
 function setupRow(r: SetupRow): HTMLElement {
   const row = h(
     "div",
@@ -372,6 +386,7 @@ function setupRow(r: SetupRow): HTMLElement {
     const msg = r.action.message;
     row.append(h("button", { class: "secondary small", onclick: () => post(msg) }, r.action.label));
   }
+  if (r.checklist) return h("div", {}, row, checklist(r.checklist));
   return row;
 }
 
@@ -383,8 +398,9 @@ function setup(v: SetupView): HTMLElement {
   d.open = setupOpen ?? v.open;
   d.addEventListener("toggle", () => (setupOpen = d.open));
   d.append(h("summary", { class: "label" }, s.setup));
+  const shown = !state!.current && !!state!.checklists?.length; // the empty list above has them
   if (v.error) d.append(h("div", { class: "card warn" }, `\u26a0 ${v.error}`));
-  d.append(h("div", { class: "label sub" }, s.agents), ...v.agents.map(setupRow));
+  d.append(h("div", { class: "label sub" }, s.agents), ...v.agents.map((r) => setupRow(shown ? { ...r, checklist: undefined } : r)));
   if (v.devPlugin) d.append(h("div", { class: "meta dev" }, v.devPlugin));
   d.append(h("div", { class: "label sub" }, s.settings), ...v.settings.map(setupRow));
   if (v.test) d.append(h("div", { class: `test ${v.test.state}` }, v.test.text));

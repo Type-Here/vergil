@@ -15,6 +15,7 @@ import (
 	"github.com/Type-Here/vergil/internal/changes"
 	"github.com/Type-Here/vergil/internal/config"
 	"github.com/Type-Here/vergil/internal/explain"
+	"github.com/Type-Here/vergil/internal/signals"
 	"github.com/Type-Here/vergil/internal/store"
 	"github.com/Type-Here/vergil/internal/trace"
 )
@@ -112,6 +113,71 @@ func SessionDir(meta mcp.Meta) string {
 	return ""
 }
 
+// agentOf maps the name a client gives when it connects to an agent id, ""
+// for clients Vergil does not know.
+func agentOf(ss *mcp.ServerSession) string {
+	if ss == nil {
+		return ""
+	}
+	p := ss.InitializeParams()
+	if p == nil || p.ClientInfo == nil {
+		return ""
+	}
+	name := strings.ToLower(p.ClientInfo.Name)
+	for _, id := range []string{signals.Claude, signals.Codex} {
+		if strings.Contains(name, id) {
+			return id
+		}
+	}
+	return ""
+}
+
+// mark records a sign of life for the setup section; failures are ignored.
+func mark(st *store.Store, req *mcp.CallToolRequest, now time.Time, kinds ...signals.Kind) {
+	if req == nil || st == nil || !signals.Exists(st) {
+		return
+	}
+	if agent := agentOf(req.Session); agent != "" {
+		_ = signals.Mark(st, agent, now, kinds...)
+	}
+}
+
+// waitProject is how often started looks for the .vergil folder.
+var waitProject = 5 * time.Second
+
+// started records that the server runs in the project. Only for Claude Code:
+// Codex starts it in the plugin's folder and names the project with the first
+// call. Starting an agent must not create .vergil/ in every folder, so it
+// waits for the first hook to do it.
+func (s *Server) started(ss *mcp.ServerSession) {
+	if s.Store == nil || agentOf(ss) != signals.Claude {
+		return
+	}
+	at, every := s.Now(), waitProject
+	done := make(chan struct{})
+	go func() {
+		_ = ss.Wait()
+		close(done)
+	}()
+	go func() {
+		for {
+			if signals.Exists(s.Store) {
+				if !signals.Load(s.Store)[signals.Claude].MCP.Before(at.UTC()) {
+					return
+				}
+				// The first hook may be writing the file right now, over this
+				// signal: the next round checks that it is still there.
+				_ = signals.Mark(s.Store, signals.Claude, at, signals.MCP)
+			}
+			select {
+			case <-done:
+				return
+			case <-time.After(every):
+			}
+		}
+	}()
+}
+
 // Annotate resolves and stores the explanations of one turn.
 func (s *Server) Annotate(ctx context.Context, req *mcp.CallToolRequest, in AnnotateInput) (*mcp.CallToolResult, any, error) {
 	if len(in.Blocks) == 0 {
@@ -119,6 +185,7 @@ func (s *Server) Annotate(ctx context.Context, req *mcp.CallToolRequest, in Anno
 	}
 	st, language := s.project(req)
 	now := s.Now()
+	mark(st, req, now, signals.MCP)
 	edits, err := st.Edits()
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not read recorded edits: %w", err)
@@ -136,6 +203,9 @@ func (s *Server) Annotate(ctx context.Context, req *mcp.CallToolRequest, in Anno
 		return nil, nil, err
 	}
 	saved, notes, problems := res.Saved, res.Notes, res.Problems
+	if len(saved) > 0 {
+		mark(st, req, now, signals.MCP, signals.Annotate)
+	}
 	var msg strings.Builder
 	fmt.Fprintf(&msg, "Saved %d explanation(s).", len(saved))
 	if len(notes) > 0 {
@@ -153,6 +223,7 @@ func (s *Server) Annotate(ctx context.Context, req *mcp.CallToolRequest, in Anno
 // Trace stores a guided flow written by the agent (/vergil:trace).
 func (s *Server) Trace(ctx context.Context, req *mcp.CallToolRequest, in trace.Input) (*mcp.CallToolResult, any, error) {
 	st, _ := s.project(req)
+	mark(st, req, s.Now(), signals.MCP)
 	t, warnings, err := trace.Build(st, in, s.Now())
 	if err != nil {
 		return nil, nil, err
@@ -210,6 +281,18 @@ func New(st *store.Store, cfg config.Config) *mcp.Server {
 		Instructions: Instructions(cfg.Language),
 		// Asks Codex to send its session folder with every tool call (see project).
 		Capabilities: &mcp.ServerCapabilities{Experimental: map[string]any{"codex/sandbox-state-meta": map[string]any{}}},
+	})
+	// Not InitializedHandler: since protocol 2026-07-28 clients may call
+	// server/discover and never send "initialized".
+	var once sync.Once
+	m.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			res, err := next(ctx, method, req)
+			if ss, ok := req.GetSession().(*mcp.ServerSession); ok && agentOf(ss) != "" {
+				once.Do(func() { srv.started(ss) })
+			}
+			return res, err
+		}
 	})
 	no := false
 	mcp.AddTool(m, &mcp.Tool{

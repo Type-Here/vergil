@@ -14,6 +14,7 @@ import (
 	"github.com/Type-Here/vergil/internal/hook"
 	"github.com/Type-Here/vergil/internal/mcpserver"
 	"github.com/Type-Here/vergil/internal/rpc"
+	"github.com/Type-Here/vergil/internal/signals"
 	"github.com/Type-Here/vergil/internal/step"
 	"github.com/Type-Here/vergil/internal/store"
 )
@@ -44,6 +45,7 @@ func run(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("missing command\n%s", usage)
 	}
+	signals.Version = version
 	switch args[0] {
 	case "mcp":
 		st, err := store.New(rootFlag(args[1:]))

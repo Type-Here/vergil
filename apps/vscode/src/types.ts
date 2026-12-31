@@ -114,7 +114,20 @@ export interface SetupAgent {
   connected: boolean;
   version?: string;
   needsApproval?: boolean;
+  /** Where the agent last ran, when it is not this system (e.g. WSL). */
+  os?: string;
+  /** The chain from the plugin to the first explanation; none without the plugin. */
+  steps?: SetupStep[];
+  problem?: SetupProblem;
 }
+
+export interface SetupStep {
+  id: "plugin" | "hook" | "mcp" | "explained";
+  state: "ok" | "wait" | "fail";
+  at?: string;
+}
+
+export type SetupProblem = "hooksSilent" | "mcpSilent" | "notExplained" | "pluginOld" | "extensionOld";
 
 export interface SetupSetting {
   value: string;

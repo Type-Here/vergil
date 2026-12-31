@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { skippedNote, overviewView, requestMarkdown, vergilSharing, withVergilSharing, currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
+import { skippedNote, overviewView, requestMarkdown, vergilSharing, withVergilSharing, currentQuiz, quizView, awaiting, stepView, traceCommand, traceCardMarkdown, traceItems, traceMap, traceView, previousAnnotation, checklist, emptyChecklists, setupView, claudeInstallCommand, codexInstallCommand, withCodexApproval, commandUri, parseVersion, withVergilIgnored, explanationMarkdown, fmt, groupSessions, itemState, lineSteps, nextAnnotation, positionInSession, progress, settingsEnv, sidebarGroups, type T } from "./logic";
 import type { Annotation } from "./types";
 
 function ann(id: string, session: string, status: Annotation["status"] = "pending"): Annotation {
@@ -195,6 +195,42 @@ describe("setup", () => {
     expect(ok.agents[0]).toMatchObject({ value: "connected", note: "plugin 0.1.0", state: "ok" });
     expect(setupView(status(), fmt, { devPlugin: "dev" }).open).toBe(false);
     expect(setupView(status(), fmt, { test: { ok: false, millis: 1, error: "claude not found" } }).test).toEqual({ state: "error", text: "claude not found" });
+  });
+});
+
+describe("agent checklist", () => {
+  const steps = (...states: ("ok" | "wait" | "fail")[]) => (["plugin", "hook", "mcp", "explained"] as const).slice(0, states.length).map((id, i) => ({ id, state: states[i]! }));
+  const agent = (over: Partial<import("./types").SetupAgent>): import("./types").SetupAgent => ({ id: "claude", name: "Claude Code", cli: true, connected: true, version: "0.1.0", ...over });
+  const view = (a: import("./types").SetupAgent) =>
+    setupView({ version: "0.1.0", root: "/p", userFile: "", projectFile: "", language: { value: "", source: "default" }, explanations: { value: "always", source: "default" }, detailProvider: { value: "off", source: "default" }, detailModel: { value: "", source: "default" }, agents: [a] }, fmt);
+
+  test("says what to do next until the first explanation", () => {
+    expect(checklist(agent({}), "/p", fmt)).toBeUndefined(); // an older backend, or no plugin
+    expect(checklist(agent({ steps: steps("ok", "wait", "wait", "wait") }), "/p", fmt)!.hint).toContain("Start Claude Code in /p");
+    expect(checklist(agent({ id: "codex", steps: steps("ok", "wait", "wait", "wait") }), "/p", fmt)!.hint).toContain("/hooks");
+    expect(checklist(agent({ steps: steps("ok", "ok", "ok", "wait") }), "/p", fmt)!.hint).toStartWith("Ask the agent");
+    const waiting = view(agent({ steps: steps("ok", "ok", "ok", "wait") }));
+    expect(waiting.open).toBe(false); // nothing is broken
+    expect(waiting.agents[0]).toMatchObject({ state: "ok", checklist: { problem: false } });
+    expect(view(agent({ steps: steps("ok", "ok", "ok", "ok") })).agents[0]!.checklist).toBeUndefined();
+  });
+
+  test("the empty list leaves out waiting agents once one works", () => {
+    const done = agent({ steps: steps("ok", "ok", "ok", "ok") });
+    const waiting = agent({ id: "codex", name: "Codex CLI", steps: steps("ok", "wait", "wait", "wait") });
+    const st = (...agents: import("./types").SetupAgent[]) => ({ root: "/p", agents }) as import("./types").SetupStatus;
+    expect(emptyChecklists(st(agent({ steps: waiting.steps }), waiting), fmt)).toHaveLength(2);
+    expect(emptyChecklists(st(done, waiting), fmt)).toEqual([]);
+    expect(emptyChecklists(st(done, { ...waiting, problem: "hooksSilent" }), fmt)).toHaveLength(1);
+  });
+
+  test("a broken chain opens the setup and explains itself", () => {
+    const v = view(agent({ steps: steps("ok", "ok", "fail", "wait"), problem: "mcpSilent" }));
+    expect(v.open).toBe(true);
+    expect(v.agents[0]).toMatchObject({ state: "warn", checklist: { problem: true } });
+    expect(v.agents[0]!.checklist!.hint).toContain("/mcp");
+    const old = view(agent({ steps: steps("ok", "ok", "ok", "ok"), problem: "pluginOld" }));
+    expect(old.agents[0]!.checklist!.action!.message).toEqual({ type: "updatePlugin", agent: "claude" });
   });
 });
 

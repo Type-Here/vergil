@@ -1,7 +1,7 @@
 // UI-independent logic, unit-tested with `bun test`. Every user-visible
 // string goes through a `T` function: vscode.l10n.t in the extension, `fmt`
 // (English, no translation) in tests.
-import type { Annotation, AnchorState, Quiz, DetailCheck, Kind, Overview, Prompt, QA, Related, Trace, TraceNext, TraceSummary, Resolved, SetupSetting, SetupStatus } from "./types";
+import type { Annotation, AnchorState, Quiz, DetailCheck, Kind, Overview, Prompt, QA, Related, Trace, TraceNext, TraceSummary, Resolved, SetupAgent, SetupSetting, SetupStatus } from "./types";
 
 /** Translates a message and fills {0}, {1}... placeholders. */
 export type T = (message: string, ...args: Array<string | number | boolean>) => string;
@@ -266,11 +266,24 @@ export type WebviewMessage =
   | { type: "explanations" }
   | { type: "requestChanges"; id: string }
   | { type: "allowCodex" }
+  | { type: "updatePlugin"; agent: "claude" | "codex" }
   | { type: "testDetail" }
   | { type: "openSettings" }
   | { type: "openConfig"; scope: "user" | "project" };
 
+/** The chain of one agent, from the plugin to the first explanation. */
+export interface Checklist {
+  agent: string;
+  items: { label: string; state: "ok" | "wait" | "fail" }[];
+  /** What to do next, or why the chain stops. */
+  hint?: string;
+  problem: boolean;
+  action?: { label: string; message: WebviewMessage };
+}
+
 export interface SetupRow {
+  /** Shown until the chain is complete, or when it breaks. */
+  checklist?: Checklist;
   label: string;
   value: string;
   note?: string; // source, version...
@@ -429,6 +442,8 @@ export interface SidebarState {
   mode: "list" | "lines" | "trace" | "quiz" | "overview";
   /** An agent has the Vergil plugin: the empty list does not offer to connect one. */
   connected?: boolean;
+  /** Shown by the empty list: how far each connected agent got. */
+  checklists?: Checklist[];
   quiz?: QuizView;
   current?: SidebarGroup;
   earlier: SidebarGroup[];
@@ -495,6 +510,7 @@ export function sidebarStrings(t: T): Record<string, string> {
     earlier: t("Earlier requests"),
     empty: t('No explanations yet. Start Claude Code in this folder with the Vergil plugin and the "vergil:guided" output style, then ask for a change.'),
     emptyConnected: t("No explanations yet. Ask the agent for a change: Vergil explains it here."),
+    emptyList: t("No explanations yet."),
     lineByLine: t("Line by line"),
     backToList: t("Back to the list"),
     step: t("Step {0} of {1}"),
@@ -591,6 +607,13 @@ export function codexInstallCommand(): string {
   return `codex plugin marketplace add ${MARKETPLACE}; codex plugin add vergil@vergil`;
 }
 
+/** Shell command that updates the installed plugin to the latest release. */
+export function updateCommand(agent: "claude" | "codex"): string {
+  return agent === "claude"
+    ? "claude plugin marketplace update vergil; claude plugin update vergil@vergil"
+    : "codex plugin marketplace upgrade vergil"; // reinstalls the plugin too
+}
+
 /** The Codex setting that lets annotate run without an approval prompt. */
 export const CODEX_APPROVAL_TABLE = '[plugins."vergil@vergil".mcp_servers.vergil.tools.annotate]';
 
@@ -649,6 +672,63 @@ function sourceLabel(src: SetupSetting["source"], t: T): string {
   }[src];
 }
 
+/** How far an agent got, undefined when the backend saw no plugin. */
+export function checklist(a: SetupAgent, root: string, t: T): Checklist | undefined {
+  if (!a.steps?.length) return undefined;
+  const labels = {
+    plugin: t("Plugin installed"),
+    hook: t("Agent seen in this project"),
+    mcp: t("Vergil's tools running (MCP server)"),
+    explained: t("First explanation written"),
+  };
+  const items = a.steps.map((s) => ({ label: labels[s.id], state: s.state }));
+  if (a.problem) return { agent: a.name, items, problem: true, ...problemHint(a, t) };
+  return { agent: a.name, items, problem: false, hint: nextHint(a, root, t) };
+}
+
+/**
+ * The checklists of the empty list: every agent on the way to its first
+ * explanation; once one works, only those with a problem.
+ */
+export function emptyChecklists(st: SetupStatus, t: T): Checklist[] {
+  const all = st.agents.flatMap((a) => checklist(a, st.root, t) ?? []);
+  const works = all.some((c) => !c.problem && !c.hint);
+  return works ? all.filter((c) => c.problem) : all;
+}
+
+function problemHint(a: SetupAgent, t: T): Pick<Checklist, "hint" | "action"> {
+  switch (a.problem) {
+    case "hooksSilent":
+      return { hint: t("Codex does not run the Vergil hooks, so changes are not recorded. Type /hooks in Codex and trust them.") };
+    case "mcpSilent":
+      return {
+        hint: t("{0} changed code without explaining it, and Vergil's tools were never seen running. Type /mcp in {0} to check the vergil server, then restart the agent.", a.name),
+      };
+    case "notExplained":
+      return { hint: t("{0} did not explain its last changes, even when asked. Type /mcp in {0} to check that the vergil server is connected and annotate is allowed.", a.name) };
+    case "pluginOld":
+      return {
+        hint: t("The plugin of {0} is older than this extension. Update it, then restart the agent.", a.name),
+        action: { label: t("Update"), message: { type: "updatePlugin", agent: a.id } },
+      };
+    case "extensionOld":
+      return { hint: t("The plugin of {0} is newer than this extension: update the Vergil extension.", a.name) };
+  }
+  return {};
+}
+
+function nextHint(a: SetupAgent, root: string, t: T): string | undefined {
+  const waiting = a.steps?.find((s) => s.state !== "ok")?.id;
+  if (!waiting) return undefined;
+  if (waiting !== "hook") return t("Ask the agent for a change: Vergil explains it here.");
+  const start = t("Start {0} in {1} and ask for a change.", a.name, root);
+  const silent =
+    a.id === "codex"
+      ? t("Already done? Type /hooks in Codex and trust the Vergil hooks.")
+      : t("Already done? Restart it: plugins are loaded when it starts.");
+  return `${start} ${silent}`;
+}
+
 /** The setup section of the sidebar, from setup/status and the last detail test. */
 export function setupView(
   st: SetupStatus,
@@ -656,6 +736,12 @@ export function setupView(
   opts: { test?: DetailCheck | "running"; devPlugin?: string; step?: boolean; quiz?: boolean; sharing?: Sharing } = {},
 ): SetupView {
   const agents: SetupRow[] = st.agents.map((a) => {
+    const list = checklist(a, st.root, t);
+    const row = agentRow(a);
+    if (!list || (!list.problem && !list.hint)) return row;
+    return { ...row, state: list.problem ? "warn" : row.state, checklist: list };
+  });
+  function agentRow(a: SetupAgent): SetupRow {
     if (a.connected && a.needsApproval) {
       return {
         label: a.name,
@@ -665,10 +751,14 @@ export function setupView(
         action: { label: t("Allow"), message: { type: "allowCodex" } },
       };
     }
-    if (a.connected) return { label: a.name, value: t("connected"), note: a.version ? t("plugin {0}", a.version) : undefined, state: "ok" };
+    if (a.connected) {
+      const note = [a.version ? t("plugin {0}", a.version) : "", a.os ? t("runs on {0}", a.os) : ""].filter(Boolean).join(" \u00b7 ");
+      return { label: a.name, value: t("connected"), note: note || undefined, state: "ok" };
+    }
+    if (a.steps?.length) return { label: a.name, value: t("development plugin"), state: "ok" };
     if (!a.cli) return { label: a.name, value: t("not installed"), state: "off" };
     return { label: a.name, value: t("not connected"), state: "off", action: { label: t("Connect"), message: { type: "connect", agent: a.id } } };
-  });
+  }
   const lang = st.language.value || t("the language you write to the agent in");
   const detail = st.detailProvider.value === "off" ? t("off") : `${st.detailProvider.value} \u00b7 ${st.detailModel.value || "?"}`;
   const settings: SetupRow[] = [
@@ -713,7 +803,7 @@ export function setupView(
   else if (opts.test) test = { state: "error", text: opts.test.error ?? t("no answer") };
   const anyConnected = st.agents.some((a) => a.connected) || !!opts.devPlugin;
   return {
-    open: !anyConnected || st.agents.some((a) => a.needsApproval) || !!st.configError || test?.state === "error",
+    open: !anyConnected || st.agents.some((a) => a.needsApproval || a.problem) || !!st.configError || test?.state === "error",
     agents,
     settings,
     test,
