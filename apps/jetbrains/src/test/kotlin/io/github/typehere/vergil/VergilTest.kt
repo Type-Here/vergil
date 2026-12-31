@@ -47,6 +47,34 @@ class VergilTest {
         assertEquals(listOf("vergil"), Files.list(to.parent).use { s -> s.map { it.fileName.toString() }.toList() })
     }
 
+    private fun fake(script: String): GeneralCommandLine {
+        assumeTrue("a shell script", !System.getProperty("os.name").startsWith("Windows"))
+        val cli = temp.newFile().toPath()
+        Files.writeString(cli, "#!/bin/sh\n$script\n")
+        cli.toFile().setExecutable(true)
+        return GeneralCommandLine(cli.toString()).withWorkingDirectory(temp.root.toPath())
+    }
+
+    @Test
+    fun `the agent reads the request from stdin and its reply or reason comes back`() = runBlocking {
+        val ok = Agents.run(fake("cat > asked; echo '{\"result\":\"Ready.\",\"is_error\":false}'"), "a \"$(id)\" flow", 10_000)!!
+        assertEquals("Ready.", Agents.reply(ok))
+        assertEquals("a \"$(id)\" flow", Files.readString(temp.root.toPath().resolve("asked")))
+        val refused = Agents.run(fake("echo '{\"result\":\"Not logged in\",\"is_error\":true}'; exit 1"), "", 10_000)!!
+        assertEquals("Not logged in", assertThrows(BackendError::class.java) { Agents.reply(refused) }.message)
+        val broken = Agents.run(fake("echo broken >&2; exit 2"), "", 10_000)!!
+        assertEquals("broken", assertThrows(BackendError::class.java) { Agents.reply(broken) }.message)
+    }
+
+    @Test
+    fun `an agent that takes too long is stopped with what it started`() = runBlocking {
+        val start = System.nanoTime()
+        assertEquals(null, Agents.run(fake("sleep 30 & echo \$! > child; wait"), "", 500))
+        assertTrue(System.nanoTime() - start < 10_000_000_000)
+        val child = Files.readString(temp.root.toPath().resolve("child")).trim().toLong()
+        withTimeout(5000) { while (ProcessHandle.of(child).map { it.isAlive }.orElse(false)) kotlinx.coroutines.delay(50) }
+    }
+
     /** With the real backend (make backend). */
     @Test
     fun `requests, errors, changes and restarts`() {

@@ -18,6 +18,7 @@ dependencies {
     intellijPlatform {
         val local = providers.gradleProperty("localIde").orNull
         if (local != null) local(local) else create("PC", providers.gradleProperty("platformVersion").get())
+        bundledPlugin("org.jetbrains.plugins.terminal")
     }
     testImplementation("junit:junit:4.13.2")
 }

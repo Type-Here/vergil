@@ -5,7 +5,7 @@ import "./jetbrains-host";
 import "./sidebar";
 import italian from "../apps/vscode/l10n/bundle.l10n.it.json";
 import {
-  type T, awaiting, bulkApproval, claudeInstallCommand, codexInstallCommand, currentQuiz, fmt, groupSessions, kindLabel, nextAnnotation, positionInSession, previousAnnotation, requestMarkdown, skippedNote, tagLabel, traceCommand, traceMap, traceNumbers, updateCommand, withCodexApproval,
+  type T, awaiting, bulkApproval, claudeInstallCommand, codexInstallCommand, currentQuiz, fmt, groupSessions, kindLabel, nextAnnotation, parseVersion, positionInSession, previousAnnotation, requestMarkdown, skippedNote, tagLabel, traceArgs, traceCommand, traceMap, traceNumbers, updateCommand, withCodexApproval, withVergilIgnored,
 } from "./logic";
 import { type FlowMode, type StateInput, linesView, sidebarState } from "./state";
 import type { Annotation, Prompt, Related, Resolved } from "./types";
@@ -136,8 +136,12 @@ const questions: Record<string, (...args: string[]) => unknown> = {
     return q ? a.quizzes!.indexOf(q) : undefined;
   },
   traceCommand: (query) => traceCommand(query!),
+  /** Arguments that make Claude Code write a flow in the background. */
+  traceArgs: (pluginDir) => traceArgs(pluginDir || undefined),
+  /** The .gitignore with .vergil/ added; no answer when it is already there. */
+  ignored: (gitignore) => withVergilIgnored(gitignore),
   /** What to type in a terminal to connect or update an agent. */
-  agentCommand: (what, agent) => (what === "updatePlugin" ? updateCommand(agent as "claude" | "codex") : agent === "codex" ? codexInstallCommand() : claudeInstallCommand(undefined)),
+  agentCommand: (what, agent, version) => (what === "updatePlugin" ? updateCommand(agent as "claude" | "codex") : agent === "codex" ? codexInstallCommand() : claudeInstallCommand(parseVersion(version ?? ""))),
   codexApproval: (config) => withCodexApproval(config),
   /** The current line-by-line step. */
   step: () => {

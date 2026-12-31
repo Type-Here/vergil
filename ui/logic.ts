@@ -1124,6 +1124,20 @@ export function traceCommand(query: string): string {
   return `/vergil:trace "${query.trim().replace(/\s+/g, " ").replace(/"/g, "'")}"`;
 }
 
+/**
+ * Exploring needs read access and saving the flow needs the trace tool, so
+ * those run without asking. The editing tools are off even if the user's own
+ * settings allow them: asking for a flow must never change the code.
+ */
+export function traceArgs(pluginDir: string | undefined): string[] {
+  return [
+    "-p", "--output-format", "json", "--no-session-persistence",
+    "--allowedTools", "Read,Grep,Glob,mcp__plugin_vergil_vergil__trace",
+    "--disallowedTools", "Edit,Write,NotebookEdit",
+    ...(pluginDir ? ["--plugin-dir", pluginDir] : []),
+  ];
+}
+
 /** Markdown of the card shown next to the current step. */
 export function traceCardMarkdown(tr: Trace, stepId: string, t: T): string {
   const st = tr.steps.find((s) => s.id === stepId);

@@ -1,7 +1,7 @@
 // Runs Claude Code in the background to write a guided flow. No vscode import,
 // so it can be tested with a stand-in for the claude command.
 import { spawn } from "node:child_process";
-import { traceCommand } from "../../../ui/logic";
+import { traceArgs, traceCommand } from "../../../ui/logic";
 
 export interface TraceRun {
   root: string;
@@ -10,20 +10,6 @@ export interface TraceRun {
   cli?: string;
   signal: AbortSignal;
   timeoutMs?: number;
-}
-
-/**
- * Exploring needs read access and saving the flow needs the trace tool, so
- * those run without asking. The editing tools are off even if the user's own
- * settings allow them: asking for a flow must never change the code.
- */
-export function traceArgs(pluginDir: string | undefined): string[] {
-  return [
-    "-p", "--output-format", "json", "--no-session-persistence",
-    "--allowedTools", "Read,Grep,Glob,mcp__plugin_vergil_vergil__trace",
-    "--disallowedTools", "Edit,Write,NotebookEdit",
-    ...(pluginDir ? ["--plugin-dir", pluginDir] : []),
-  ];
 }
 
 /** Resolves with the agent's reply; rejects with a readable reason. */

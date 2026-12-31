@@ -52,6 +52,8 @@ class ExplainAction : VergilAction("Explain This Function", VergilProject::expla
 class HistoryAction : VergilAction("Why is this here?", VergilProject::historyCommand)
 class OverviewAction : VergilAction("Overview of the Type or File at the Cursor", VergilProject::overviewCommand)
 class StepModeAction : VergilAction("Turn Step Mode On or Off", VergilProject::stepModeCommand)
+class NewFlowAction : VergilAction("New flow", VergilProject::newFlowCommand)
+class ConnectAction : VergilAction("Connect an agent", VergilProject::connectCommand)
 class RefreshAction : VergilAction("Refresh", { refresh() })
 class RestartAction : VergilAction("Restart Backend", VergilProject::restart)
 

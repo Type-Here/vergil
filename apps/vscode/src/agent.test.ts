@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runTrace, traceArgs } from "./agent";
+import { traceArgs } from "../../../ui/logic";
+import { runTrace } from "./agent";
 
 function fake(script: string): { root: string; cli: string } {
   const root = mkdtempSync(join(tmpdir(), "vergil-agent-"));

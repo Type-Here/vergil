@@ -4,6 +4,8 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.intellij.execution.configurations.GeneralCommandLine
+import com.intellij.ide.BrowserUtil
+import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
@@ -31,11 +33,13 @@ import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.testFramework.LightVirtualFile
+import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.ui.jcef.JBCefApp
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import kotlinx.coroutines.CancellationException
@@ -96,6 +100,7 @@ class VergilProject(private val project: Project, private val scope: CoroutineSc
     private var mode: Mode? = null
     private val pendingDocs = HashMap<Document, Job>()
     private var failureShown = false
+    private var writingFlow = false
 
     // ---- life -----------------------------------------------------------------
 
@@ -154,8 +159,10 @@ class VergilProject(private val project: Project, private val scope: CoroutineSc
         restart()
     }
 
-    fun notify(message: String, type: NotificationType = NotificationType.INFORMATION) {
-        NotificationGroupManager.getInstance().getNotificationGroup("Vergil").createNotification(message, type).notify(project)
+    fun notify(message: String, type: NotificationType = NotificationType.INFORMATION, action: String? = null, run: suspend () -> Unit = {}) {
+        val n = NotificationGroupManager.getInstance().getNotificationGroup("Vergil").createNotification(StringUtil.escapeXmlEntities(message), type)
+        if (action != null) n.addAction(NotificationAction.createSimpleExpiring(action) { ui(run) })
+        n.notify(project)
     }
 
     // ---- data -----------------------------------------------------------------
@@ -383,11 +390,9 @@ class VergilProject(private val project: Project, private val scope: CoroutineSc
     private fun showSidebar() = ToolWindowManager.getInstance(project).getToolWindow("Vergil")?.show()
 
     /** Development: the plugin comes from plugin/ next to the binary. */
-    private fun devPlugin(): String? {
-        val binary = Path.of(Binary.find(Settings.get().backendPath, root!!))
-        val build = binary.parent?.takeIf { it.endsWith("plugin/build") } ?: return null
-        return t("Development build: start Claude Code with claude --plugin-dir {0}", build.parent)
-    }
+    private fun devPluginDir(): Path? = Path.of(Binary.find(Settings.get().backendPath, root!!)).parent?.takeIf { it.endsWith("plugin/build") }?.parent
+
+    private fun devPlugin(): String? = devPluginDir()?.let { t("Development build: start Claude Code with claude --plugin-dir {0}", it) }
 
     // ---- messages of the sidebar and links of the cards -------------------------
 
@@ -428,7 +433,8 @@ class VergilProject(private val project: Project, private val scope: CoroutineSc
             "testDetail" -> testDetail()
             "openSettings" -> ShowSettingsUtil.getInstance().showSettingsDialog(project, SettingsPage::class.java)
             "openConfig" -> openConfig(m.text("scope")!!)
-            "connect", "updatePlugin" -> copyAgentCommand(m.text("type")!!, m.text("agent"))
+            "connect" -> m.text("agent").let { if (it == null) chooseAgent() else connect(it) }
+            "updatePlugin" -> updatePlugin(m.text("agent")!!)
             "allowCodex" -> allowCodex()
             else -> log.warn("unknown message: $m")
         }
@@ -699,9 +705,51 @@ class VergilProject(private val project: Project, private val scope: CoroutineSc
         if (summary["existing"]?.asBoolean == true) notify(t("Vergil: \"{0}\" is already among your flows.", summary.text("title")!!))
     }
 
+    /**
+     * Asks what to follow, then has Claude Code explore the code and write the
+     * flow in the background. Without a connected Claude Code, copies the
+     * command to give to the agent instead.
+     */
     private suspend fun newFlow() {
+        if (writingFlow) return notify(t("Vergil: a flow is already being written."))
         val query = Messages.showInputDialog(project, t("What do you want to follow through the code? Your agent explores it and writes the flow."), t("New flow"), null)
-        if (query.isNullOrBlank()) return
+        if (query.isNullOrBlank() || writingFlow) return
+        writingFlow = true
+        try {
+            refreshSetup()
+            val ready = agents().any { it.text("id") == "claude" && it["cli"]?.asBoolean == true && (it["connected"]?.asBoolean == true || devPluginDir() != null) }
+            if (ready) writeFlow(query) else copyTraceCommand(query)
+        } finally {
+            writingFlow = false
+        }
+    }
+
+    private suspend fun writeFlow(query: String) {
+        fun dates() = traces.map { it as JsonObject }.associate { it.text("id")!! to it.text("createdAt") }
+        val args = (page?.ask("traceArgs", devPluginDir()?.toString().orEmpty()) as? JsonArray)?.map { it.asString } ?: return
+        val input = page.ask("traceCommand", query).string() ?: return // through stdin, never on the command line
+        val before = dates()
+        try {
+            val title = t("Vergil: Claude is exploring the code for \"{0}\"...", query)
+            val output = withBackgroundProgress(project, title, cancellable = true) {
+                Agents.run(Agents.commandLine(listOf("claude") + args, root!!), input, 10 * 60_000)
+            } ?: throw BackendError("timed out")
+            val reply = Agents.reply(output)
+            log.info("new flow: $reply")
+            traces = call("traces/list").asJsonArray
+            updateViews()
+            // The same title replaces a flow: same id, new date.
+            val made = traces.map { it as JsonObject }.firstOrNull { before[it.text("id")] != it.text("createdAt") } ?: throw BackendError(reply)
+            notify(t("Vergil: the flow \"{0}\" is ready.", made.text("title")!!), NotificationType.INFORMATION, t("Open")) { openFlow(made.text("id")!!) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.warn("new flow: ${e.message}")
+            notify(t("Vergil: could not write the flow ({0})", e.message ?: e), NotificationType.ERROR, t("Copy the command")) { copyTraceCommand(query) }
+        }
+    }
+
+    private suspend fun copyTraceCommand(query: String) {
         copy(page?.ask("traceCommand", query).string() ?: return)
         notify(t("Vergil: command copied. Paste it into Claude Code in this folder; the flow appears in the sidebar when it is ready."))
     }
@@ -739,10 +787,75 @@ class VergilProject(private val project: Project, private val scope: CoroutineSc
         FileEditorManager.getInstance(project).openFile(vf, true)
     }
 
-    /** Until the plugin runs them itself: the commands to paste in a terminal. */
-    private suspend fun copyAgentCommand(what: String, agent: String?) {
-        copy(page?.ask("agentCommand", what, agent ?: "claude").string() ?: return)
+    private val agentNames = linkedMapOf("claude" to "Claude Code", "codex" to "Codex CLI")
+
+    private fun chooseAgent() {
+        JBPopupFactory.getInstance().createPopupChooserBuilder(agentNames.values.toList())
+            .setTitle(t("Which agent writes the code in this project?"))
+            .setItemChosenCallback { name -> ui { connect(agentNames.entries.first { it.value == name }.key) } }
+            .createPopup().showCenteredInCurrentWindow(project)
+    }
+
+    /** Installs the Vergil plugin of an agent in a visible terminal, and keeps .vergil/ out of git. */
+    private suspend fun connect(agent: String) {
+        val name = agentNames.getValue(agent)
+        val version = Agents.version(agent, root!!)
+        if (version == null) {
+            val url = if (agent == "claude") "https://code.claude.com/docs" else "https://developers.openai.com/codex/cli"
+            return notify(t("Vergil: the {0} command was not found. Install {1}, then connect again.", agent, name), NotificationType.ERROR, t("Install {0}", name)) { BrowserUtil.browse(url) }
+        }
+        refreshSetup()
+        val before = connectedAgents()
+        if (!runInTerminal(t("Vergil: connect {0}", name), page?.ask("agentCommand", "connect", agent, version).string() ?: return)) return
+        val ignored = ignoreVergil()
+        if (agent == "codex") allowCodex()
+        notify(
+            (if (agent == "claude") t("Vergil: when the install finishes in the terminal, start (or restart) Claude Code in this folder.")
+            else t("Vergil: when the install finishes, start Codex in this folder and trust the Vergil hooks when Codex asks: without them changes are not recorded.")) + ignored,
+        )
+        pollSetup { (connectedAgents() - before).isNotEmpty() }
+    }
+
+    private suspend fun updatePlugin(agent: String) {
+        if (!runInTerminal(t("Vergil: update the plugin"), page?.ask("agentCommand", "updatePlugin", agent).string() ?: return)) return
+        pollSetup { agents().none { it.text("id") == agent && it.text("problem") == "pluginOld" } }
+    }
+
+    private fun agents(): List<JsonObject> = setup?.getAsJsonArray("agents")?.map { it as JsonObject }.orEmpty()
+    private fun connectedAgents(): Set<String> = agents().filter { it["connected"]?.asBoolean == true }.mapNotNull { it.text("id") }.toSet()
+
+    /** False when the IDE has no terminal: the user gets the command to paste. */
+    private fun runInTerminal(name: String, command: String): Boolean {
+        if (openTerminal(project, root!!, name, command)) return true
+        copy(command)
         notify(t("Vergil: command copied. Run it in a terminal, then restart the agent in this folder."))
+        return false
+    }
+
+    /** Adds .vergil/ to the .gitignore of the project; returns a sentence for the user, or "". */
+    private suspend fun ignoreVergil(): String {
+        val file = root!!.resolve(".gitignore")
+        val current = withContext(Dispatchers.IO) {
+            if (Files.exists(file)) Files.readString(file) else if (Files.exists(root.resolve(".git"))) "" else null
+        } ?: return ""
+        val next = page?.ask("ignored", current).string() ?: return ""
+        withContext(Dispatchers.IO) { Files.writeString(file, next) }
+        LocalFileSystem.getInstance().refreshNioFiles(listOf(file), true, false, null)
+        return " " + t("Added .vergil/ to .gitignore: explanations stay local unless you remove that line.")
+    }
+
+    private var setupPoll: Job? = null
+
+    /** The command runs in the terminal: looks at the setup until it is done, for at most three minutes. */
+    private fun pollSetup(done: () -> Boolean) {
+        setupPoll?.cancel()
+        setupPoll = scope.launch(Dispatchers.EDT) {
+            repeat(60) {
+                delay(3000)
+                refreshSetup()
+                if (done()) return@launch
+            }
+        }
     }
 
     /** Lets Codex call annotate without asking: a setting in ~/.codex/config.toml. */
@@ -750,6 +863,7 @@ class VergilProject(private val project: Project, private val scope: CoroutineSc
         val home = System.getenv("CODEX_HOME")?.ifEmpty { null } ?: Path.of(System.getProperty("user.home"), ".codex").toString()
         val config = Path.of(home, "config.toml")
         val question = t("Let Codex record explanations without asking each time? Vergil will add a setting for its annotate tool to {0}.", config)
+        if (page?.ask("codexApproval", withContext(Dispatchers.IO) { if (Files.exists(config)) Files.readString(config) else "" }).string() == null) return
         if (!confirm(question, t("annotate only writes explanations under .vergil/ in your project."), t("Allow"))) return
         // Only appended, so that nothing else in the file is touched.
         val current = withContext(Dispatchers.IO) { if (Files.exists(config)) Files.readString(config) else "" }
@@ -790,6 +904,8 @@ class VergilProject(private val project: Project, private val scope: CoroutineSc
     fun linesCommand() = onExplanation { openLines(it) }
     fun explainCommand() = atCursor { file, line -> explainCode(file, line) }
     fun overviewCommand() = atCursor { file, line -> overview(Overview("file", file, emptyList(), file, line)) }
+    fun newFlowCommand() = ui { newFlow() }
+    fun connectCommand() = ui { chooseAgent() }
     fun stepModeCommand() = ui { setStepMode(!stepOn) }
     fun moveStep(delta: Int) = ui {
         val m = mode as? Lines ?: return@ui

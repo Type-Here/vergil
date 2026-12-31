@@ -8,6 +8,7 @@
     Works with Claude Code and Codex CLI.
   ]]></description>
   <depends>com.intellij.modules.platform</depends>
+  <depends optional="true" config-file="vergil-terminal.xml">org.jetbrains.plugins.terminal</depends>
 
   <extensions defaultExtensionNs="com.intellij">
     <postStartupActivity implementation="io.github.typehere.vergil.Startup"/>
@@ -47,6 +48,8 @@
       <action id="Vergil.PreviousLine" class="io.github.typehere.vergil.PreviousLineAction" text="Vergil: PreviousLine">
         <keyboard-shortcut keymap="$default" first-keystroke="control alt G" second-keystroke="UP"/>
       </action>
+      <action id="Vergil.NewFlow" class="io.github.typehere.vergil.NewFlowAction" text="Vergil: NewFlow"></action>
+      <action id="Vergil.Connect" class="io.github.typehere.vergil.ConnectAction" text="Vergil: Connect"></action>
       <action id="Vergil.StepMode" class="io.github.typehere.vergil.StepModeAction" text="Vergil: StepMode"></action>
       <action id="Vergil.Refresh" class="io.github.typehere.vergil.RefreshAction" text="Vergil: Refresh"></action>
       <action id="Vergil.Restart" class="io.github.typehere.vergil.RestartAction" text="Vergil: Restart"></action>
