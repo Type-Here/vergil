@@ -82,6 +82,8 @@ class VergilProject(private val project: Project, private val scope: CoroutineSc
     private val related = HashMap<String, JsonElement>()
     private var traces = JsonArray()
     private var setup: JsonObject? = null
+    /** Content of the .gitignore; null outside a git repository. */
+    private var gitignore: String? = null
     private var detailTest: Any? = null
     private var stepOn = false
     private var filter = "all"
@@ -216,6 +218,7 @@ class VergilProject(private val project: Project, private val scope: CoroutineSc
 
     private suspend fun refreshSetup() {
         tryCall("setup/status")?.let { setup = it.asJsonObject }
+        gitignore = readGitignore()
         updateViews()
     }
 
@@ -321,7 +324,7 @@ class VergilProject(private val project: Project, private val scope: CoroutineSc
         page?.update(
             mapOf(
                 "language" to L10n.language, "annotations" to annotations.values, "prompts" to prompts, "resolved" to resolved, "related" to related,
-                "traces" to traces, "setup" to setup, "detailTest" to detailTest, "devPlugin" to devPlugin(), "quiz" to Settings.get().quiz,
+                "traces" to traces, "setup" to setup, "gitignore" to gitignore, "detailTest" to detailTest, "devPlugin" to devPlugin(), "quiz" to Settings.get().quiz,
                 "stepOn" to stepOn, "filter" to filter, "currentId" to currentId,
                 "lines" to (m as? Lines), "quizMode" to (m as? Quiz), "historyMode" to (m as? History), "overviewMode" to (m as? Overview), "flow" to (m as? Flow),
             ),
@@ -429,6 +432,7 @@ class VergilProject(private val project: Project, private val scope: CoroutineSc
             "stepMode" -> setStepMode(m["on"].asBoolean)
             "requestChanges" -> requestChanges(id)
             "explanations" -> chooseExplanations()
+            "sharing" -> setSharing(m["shared"].asBoolean)
             "whysToAgent" -> { call("whysToAgent/set", "enabled" to m["on"].asBoolean); refreshSetup() }
             "testDetail" -> testDetail()
             "openSettings" -> ShowSettingsUtil.getInstance().showSettingsDialog(project, SettingsPage::class.java)
@@ -834,14 +838,41 @@ class VergilProject(private val project: Project, private val scope: CoroutineSc
 
     /** Adds .vergil/ to the .gitignore of the project; returns a sentence for the user, or "". */
     private suspend fun ignoreVergil(): String {
-        val file = root!!.resolve(".gitignore")
-        val current = withContext(Dispatchers.IO) {
-            if (Files.exists(file)) Files.readString(file) else if (Files.exists(root.resolve(".git"))) "" else null
-        } ?: return ""
-        val next = page?.ask("ignored", current).string() ?: return ""
-        withContext(Dispatchers.IO) { Files.writeString(file, next) }
-        LocalFileSystem.getInstance().refreshNioFiles(listOf(file), true, false, null)
+        saveGitignore()
+        val next = page?.ask("ignored", readGitignore() ?: return "").string() ?: return ""
+        writeGitignore(next)
         return " " + t("Added .vergil/ to .gitignore: explanations stay local unless you remove that line.")
+    }
+
+    private suspend fun readGitignore(): String? = withContext(Dispatchers.IO) {
+        val file = root!!.resolve(".gitignore")
+        if (!Files.exists(root.resolve(".git"))) null else if (Files.exists(file)) Files.readString(file) else ""
+    }
+
+    /** Before changing it: what the user is typing in it must not be lost. */
+    private fun saveGitignore() {
+        val vf = LocalFileSystem.getInstance().findFileByNioFile(root!!.resolve(".gitignore")) ?: return
+        FileDocumentManager.getInstance().run { getCachedDocument(vf)?.let(::saveDocument) }
+    }
+
+    private suspend fun writeGitignore(text: String) {
+        val file = root!!.resolve(".gitignore")
+        withContext(Dispatchers.IO) { Files.writeString(file, text) }
+        LocalFileSystem.getInstance().refreshNioFiles(listOf(file), true, false, null)
+        gitignore = text
+    }
+
+    /** Explanations and flows in git with the code, or only on this computer. */
+    private suspend fun setSharing(shared: Boolean) {
+        val question = t("Share the explanations and flows of this project with git? They are committed with your code; your requests, raw edits and caches stay on this computer.")
+        if (shared && !confirm(question, "", t("Share"))) return
+        saveGitignore()
+        writeGitignore(page?.ask("shared", readGitignore() ?: return, shared.toString()).string() ?: return)
+        updateViews()
+        notify(
+            if (shared) t("Vergil: .gitignore updated. Commit .vergil/annotations and .vergil/traces to share them.")
+            else t("Vergil: .gitignore updated. Explanations stay on this computer."),
+        )
     }
 
     private var setupPoll: Job? = null

@@ -4,7 +4,7 @@ Vergil explains the code your coding agent writes while it writes it. Every bloc
 
 It is meant for developers who need to justify every line they ship (code review, audits, regulated work) and for anyone who wants to learn from the model instead of just receiving code.
 
-> Status: early development. VS Code first, JetBrains later.
+> Status: early development. VS Code and JetBrains IDEs (2025.3 or later).
 
 ## How it works
 
@@ -40,23 +40,25 @@ Everything except the editor UI lives in one Go binary, `vergil` (`mcp`, `hook`,
 | `cmd/vergil`, `internal/` | Go backend: data model, `.vergil/` storage, anchoring, hooks, MCP server, IDE backend |
 | `plugin/` | Claude Code plugin: manifest, output style, hooks, MCP configuration, launcher (`bin/`) |
 | `.claude-plugin/` | Plugin marketplace manifest: this repository is a Claude Code marketplace |
-| `scripts/`, `.github/workflows/` | Version check, notices, VSIX packaging, CI and release workflows |
+| `scripts/`, `.github/workflows/` | Version check, notices, VSIX and JetBrains packaging, CI and release workflows |
 | `apps/vscode/` | VS Code extension (TypeScript, thin client) |
-| `apps/jetbrains/` | JetBrains plugin (Kotlin, thin client), in progress |
+| `apps/jetbrains/` | JetBrains plugin (Kotlin, thin client) |
 | `ui/` | Sidebar and view logic shared by both |
 | `examples/demo-repo/` | Small project to try everything end to end |
 | `spikes/` | Throwaway prototypes used to validate assumptions |
 
 ## Install
 
-Vergil has two parts: the VS Code extension, which shows the explanations, and the Claude Code plugin, which makes Claude write them.
+Vergil has two parts: the IDE extension, which shows the explanations, and the Claude Code plugin, which makes Claude write them.
 
 1. **VS Code extension.** Download `vergil-<version>-<platform>.vsix` for your platform (`linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, `win32-x64`) from the [latest release](https://github.com/Type-Here/vergil/releases/latest) and install it:
    ```sh
    code --install-extension vergil-<version>-<platform>.vsix
    ```
    The extension bundles the `vergil` backend for that platform.
-2. **Claude Code plugin.** In VS Code, run **Vergil: Connect an Agent** (also offered by the empty Vergil sidebar), or install it yourself:
+
+   **JetBrains IDEs** (2025.3 or later). Download `vergil-jetbrains-<version>-<platform>.zip` from the same page and install it with *Settings > Plugins > gear icon > Install Plugin from Disk*. Commands are in *Tools > Vergil*, settings in *Settings > Tools > Vergil*.
+2. **Claude Code plugin.** In the IDE, run **Connect an Agent** (also offered by the empty Vergil sidebar), or install it yourself:
    ```sh
    claude plugin install vergil --marketplace Type-Here/vergil
    ```
@@ -104,7 +106,7 @@ More ways to read the code:
 - **Quiz me:** a multiple-choice question about what a changed block does, written by the detail model when you ask for it. Answer it in the sidebar to see whether you were right, why, and the lines that show it; *Another question* asks about something else. It is optional and off by default (turn it on in the sidebar's Setup or with `vergil.quiz`): approval never depends on it.
 - **Question about this line:** in the line-by-line mode, ask about the current step; the answer is kept with the explanation.
 - **Setup** (bottom of the Vergil sidebar): which agents are connected, the effective language, explanation level and detail model with where they are set, and a test of the detail model. Until an agent writes its first explanation, a checklist (also in the empty sidebar) shows how far it got: plugin installed, agent seen in this project, MCP server running, first explanation. When the chain breaks it says where and what to do, and it offers to update a plugin older than the extension. It reads traces the hooks and the MCP server leave in `.vergil/state/agents.json` while they work: nothing is sent and no tokens are spent.
-- **Keyboard:** `Ctrl+Alt+V` (`Cmd+Alt+V` on macOS), then `N`/`P` next/previous explanation, `A` approve, `L` line by line, `E` explain the function at the cursor, `W` why is this here, `O` overview of the type or file at the cursor, `Down`/`Up` next/previous step.
+- **Keyboard:** `Ctrl+Alt+V` (`Cmd+Alt+V` on macOS), then `N`/`P` next/previous explanation, `A` approve, `L` line by line, `E` explain the function at the cursor, `W` why is this here, `O` overview of the type or file at the cursor, `Down`/`Up` next/previous step. In JetBrains IDEs the prefix is `Ctrl+Alt+G`.
 
 ## Configuration
 
@@ -148,10 +150,11 @@ API keys are never stored in these files: `apiKeyEnv` names the environment vari
 ```sh
 make test     # go vet, go test, bun test
 make check    # tests, TypeScript type-check, version and plugin validation
+make jetbrains   # test and build the JetBrains plugin (LOCAL_IDE=<path> uses an installed IDE)
 make release-local   # binary, SHA256SUMS and VSIX for this platform in dist/release
 ```
 
-**Releasing.** Set the same version in `plugin/.claude-plugin/plugin.json` and `apps/vscode/package.json` (`scripts/version.sh` checks them), regenerate the notices if dependencies changed (`make notices`), commit, then push a tag `v<version>`. The release workflow builds and tests every platform and publishes the binaries, the VSIX files and `SHA256SUMS`. A tag `v<version>-rc.<n>` rehearses the release: same files, published as a prerelease. Push the tag together with the version bump: until the release exists, the plugin launcher of that version cannot download its binary.
+**Releasing.** Set the same version in `plugin/.claude-plugin/plugin.json` and `apps/vscode/package.json` (`scripts/version.sh` checks them), regenerate the notices if dependencies changed (`make notices`), commit, then push a tag `v<version>`. The release workflow builds and tests every platform and publishes the binaries, the VSIX files, the JetBrains packages and `SHA256SUMS`. A tag `v<version>-rc.<n>` rehearses the release: same files, published as a prerelease. Push the tag together with the version bump: until the release exists, the plugin launcher of that version cannot download its binary.
 
 Code, comments and documentation are in English and plain ASCII where possible.
 

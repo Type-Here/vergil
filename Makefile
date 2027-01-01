@@ -1,5 +1,5 @@
 # Vergil developer tasks. Requires Go, a C compiler (cgo: tree-sitter) and Bun.
-.PHONY: all backend test vscode vscode-package check clean notices release-local
+.PHONY: all backend test vscode vscode-package jetbrains check clean notices release-local
 
 all: backend vscode
 
@@ -23,6 +23,11 @@ vscode: ## Build the VS Code extension
 vscode-package: vscode ## Package the VS Code extension as a .vsix
 	cd apps/vscode && bunx vsce package --no-dependencies
 
+# An installed IDE (2025.3) saves downloading one: make jetbrains LOCAL_IDE=/opt/pycharm
+GRADLE_IDE := $(if $(LOCAL_IDE),-PlocalIde=$(LOCAL_IDE),)
+jetbrains: backend ## Test and build the JetBrains plugin (needs a JDK 21)
+	cd apps/jetbrains && ./gradlew test buildPlugin $(GRADLE_IDE)
+
 notices: ## Regenerate THIRD_PARTY_NOTICES.txt
 	scripts/notices.sh
 
@@ -42,4 +47,4 @@ release-local: notices ## Build the binary, SHA256SUMS and the VSIX for this pla
 	ls -l dist/release
 
 clean:
-	rm -rf plugin/build apps/vscode/dist apps/vscode/bin apps/vscode/*.vsix dist/release
+	rm -rf plugin/build apps/vscode/dist apps/vscode/bin apps/vscode/*.vsix apps/jetbrains/build dist/release

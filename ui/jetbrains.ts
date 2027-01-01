@@ -5,13 +5,15 @@ import "./jetbrains-host";
 import "./sidebar";
 import italian from "../apps/vscode/l10n/bundle.l10n.it.json";
 import {
-  type T, awaiting, bulkApproval, claudeInstallCommand, codexInstallCommand, currentQuiz, fmt, groupSessions, kindLabel, nextAnnotation, parseVersion, positionInSession, previousAnnotation, requestMarkdown, skippedNote, tagLabel, traceArgs, traceCommand, traceMap, traceNumbers, updateCommand, withCodexApproval, withVergilIgnored,
+  type T, awaiting, bulkApproval, claudeInstallCommand, codexInstallCommand, currentQuiz, fmt, groupSessions, kindLabel, nextAnnotation, parseVersion, positionInSession, previousAnnotation, requestMarkdown, skippedNote, tagLabel, traceArgs, traceCommand, traceMap, traceNumbers, updateCommand, vergilSharing, withCodexApproval, withVergilIgnored, withVergilSharing,
 } from "./logic";
 import { type FlowMode, type StateInput, linesView, sidebarState } from "./state";
 import type { Annotation, Prompt, Related, Resolved } from "./types";
 
 interface Raw extends Pick<StateInput, "currentId" | "filter" | "stepOn" | "traces" | "setup" | "detailTest" | "devPlugin" | "quiz" | "flow" | "historyMode" | "overviewMode" | "quizMode" | "lines"> {
   language: string;
+  /** Content of the .gitignore; absent outside a git repository. */
+  gitignore?: string;
   annotations: Annotation[];
   prompts: Prompt[];
   /** By file, then as anchors/resolve gives them. */
@@ -32,6 +34,7 @@ function update(next: Raw): void {
   const resolved = new Map(Object.values(raw.resolved).flatMap((list) => list.map((r) => [r.id, r] as const)));
   input = {
     ...raw,
+    sharing: raw.gitignore === undefined ? undefined : vergilSharing(raw.gitignore),
     sessions: groupSessions(raw.annotations, raw.prompts),
     annotation: (id) => byId.get(id),
     resolvedOf: (a) => resolved.get(a.id),
@@ -142,6 +145,8 @@ const questions: Record<string, (...args: string[]) => unknown> = {
   ignored: (gitignore) => withVergilIgnored(gitignore),
   /** What to type in a terminal to connect or update an agent. */
   agentCommand: (what, agent, version) => (what === "updatePlugin" ? updateCommand(agent as "claude" | "codex") : agent === "codex" ? codexInstallCommand() : claudeInstallCommand(parseVersion(version ?? ""))),
+  /** The .gitignore that shares the explanations, or keeps them local. */
+  shared: (gitignore, on) => withVergilSharing(gitignore, on === "true"),
   codexApproval: (config) => withCodexApproval(config),
   /** The current line-by-line step. */
   step: () => {

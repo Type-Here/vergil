@@ -23,5 +23,14 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - run: cd apps/vscode && bun install --frozen-lockfile && bun test && bun run check
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: JetBrains plugin
+        run: |
+          go build -o plugin/build/vergil ./cmd/vergil # its tests talk to the backend
+          cd apps/jetbrains && ./gradlew --console=plain test buildPlugin
       - name: Notices are up to date
         run: scripts/notices.sh && git diff --exit-code THIRD_PARTY_NOTICES.txt

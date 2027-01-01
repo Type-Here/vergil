@@ -88,8 +88,40 @@ jobs:
           path: dist/release/*
           if-no-files-found: error
 
-  release:
+  # One build of the plugin, packaged once per platform with its binary.
+  jetbrains:
     needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5 # for the notices
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist/binaries
+          merge-multiple: true
+      - name: Package the JetBrains plugin
+        run: |
+          scripts/notices.sh
+          version=$(scripts/version.sh)
+          for p in linux-x64:linux_amd64 linux-arm64:linux_arm64 darwin-arm64:darwin_arm64 darwin-x64:darwin_amd64 win32-x64:windows_amd64.exe; do
+            scripts/package-jetbrains.sh "${p%%:*}" "dist/binaries/vergil_${version}_${p#*:}" dist/release
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vergil-jetbrains
+          path: dist/release/*
+          if-no-files-found: error
+
+  release:
+    needs: [build, jetbrains]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -101,7 +133,7 @@ jobs:
           merge-multiple: true
 
       - name: Checksums
-        run: cd dist && sha256sum vergil_* vergil-*.vsix > SHA256SUMS && cat SHA256SUMS
+        run: cd dist && sha256sum vergil_* vergil-*.vsix vergil-jetbrains-*.zip > SHA256SUMS && cat SHA256SUMS
 
       - name: Publish the release
         env:

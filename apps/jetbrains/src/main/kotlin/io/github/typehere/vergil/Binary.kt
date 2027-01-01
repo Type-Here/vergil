@@ -25,7 +25,10 @@ object Binary {
         return listOfNotNull(bundled(), shared(version)).firstOrNull(Files::exists)?.toString() ?: exe
     }
 
-    private fun bundled(): Path? = plugin?.pluginPath?.resolve("bin")?.resolve(exe)
+    private fun bundled(): Path? = plugin?.pluginPath?.resolve("bin")?.resolve(exe)?.also {
+        // Unpacking the plugin may lose the permission.
+        if (Files.exists(it) && !Files.isExecutable(it)) it.toFile().setExecutable(true, false)
+    }
 
     /** The per-user cache the agent plugin's launcher reads the binary from. */
     fun shared(version: String, env: Map<String, String> = System.getenv(), windows: Boolean = SystemInfo.isWindows, home: String = System.getProperty("user.home")): Path {
